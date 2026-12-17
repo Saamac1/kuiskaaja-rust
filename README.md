@@ -67,10 +67,12 @@ let x = kuiskaaja::render_spans(
 `pause_mul` ja `accent` (painotavujen korostus). Spanista toiseen siirrytään pehmeästi (~60 ms).
 Hakasulkeissa oleva teksti ohitetaan aina, joten tagit eivät koskaan päädy puheeksi.
 
-Kaikki äänet normalisoidaan samaan äänekkyyteen, −18 LUFS (ITU-R BS.1770,
+Kaikki äänet normalisoidaan samaan äänekkyyteen, −20 LUFS (ITU-R BS.1770,
 `TARGET_LUFS`), joten kuiskaus kuuluu yhtä kovaa kuin soinnillinen ääni. `gain_db`
-lisätään normalisoinnin jälkeen, joten vihainen repliikki on oikeasti kovempi. Harvat
-ylisuuret huiput rajoitetaan pehmeästi enintään 0,98:aan (`LIMIT_CEILING`).
+lisätään normalisoinnin jälkeen, joten vihainen repliikki on oikeasti kovempi; taso jättää
+sille tilaa. Huiput rajoitetaan −1 dBFS:ään (`LIMIT_CEILING`) huippurajoittimella, joka laskee
+vahvistusta pehmeästi (etukatselu 3 ms, palautuminen 80 ms) eikä vääristä aaltomuotoa.
+Rajoittimen vaikutus: `cargo run --release --example headroom`.
 `loudness_lufs()` ja `normalize()` ovat myös julkisia, esim. moottorin mikseriä varten.
 Tasot näkee komennolla `cargo run --release --example levels ["teksti"]`.
 

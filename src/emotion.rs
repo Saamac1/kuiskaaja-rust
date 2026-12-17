@@ -20,9 +20,9 @@ pub struct Emotion {
 #[allow(clippy::too_many_arguments)]
 const fn p(
     pitch_st: f32, range: f32, rate: f32, gain_db: f32, tension: f32,
-    breath: f32, tremolo: f32, jitter: f32, pause_mul: f32, accent: f32,
+    breath: f32, tremolo: f32, jitter: f32, pause_mul: f32, accent: f32, staccato: f32,
 ) -> Prosody {
-    Prosody { pitch_st, range, rate, gain_db, tension, breath, tremolo, jitter, pause_mul, accent }
+    Prosody { pitch_st, range, rate, gain_db, tension, breath, tremolo, jitter, pause_mul, accent, staccato }
 }
 
 /// Tunteiden akustiset piirteet (Murray & Arnott 1993, Banse & Scherer 1996 mukaillen).
@@ -32,22 +32,22 @@ const fn p(
 /// voimakkuutena, jännittyneisyytenä, painoina, taukoina ja vapinana.
 #[rustfmt::skip]
 pub const EMOTIONS: &[Emotion] = &[
-    //                                                 pitch  range rate  gain  tens  breath trem  jit   pause accent
+    //            pitch  range rate  gain   tens   breath trem  jit   pause accent staccato
     Emotion { name: "neutral", aliases: &["neutraali"],
         voiced:  Prosody::NEUTRAL,
         whisper: Prosody::NEUTRAL },
     Emotion { name: "anger", aliases: &["viha", "angry", "vihainen"],
-        voiced:  p( 3.00, 1.30, 1.07,  5.31,  0.89, 0.05, 0.00, 0.01, 0.80,  0.60),
-        whisper: p( 3.00, 1.30, 1.15,  5.09,  1.00, 0.00, 0.00, 0.01, 1.05,  0.41) },
+        voiced:  p( 3.00, 1.55, 1.17,  5.40,  1.00, 0.05, 0.00, 0.01, 1.00,  0.50, 0.80),
+        whisper: p( 3.00, 1.55, 1.15,  5.12,  1.00, 0.00, 0.00, 0.01, 0.94,  0.20, 0.80) },
     Emotion { name: "fear", aliases: &["pelko", "afraid", "peloissaan"],
-        voiced:  p( 5.00, 1.40, 1.30,  1.00,  0.01, 0.29, 0.35, 0.03, 1.23,  0.20),
-        whisper: p( 5.00, 1.40, 1.34,  1.00,  0.61, 0.15, 0.35, 0.03, 1.60,  0.22) },
+        voiced:  p( 5.50, 1.40, 1.26,  1.00,  0.03, 0.29, 0.35, 0.03, 1.24,  0.10, 0.00),
+        whisper: p( 5.50, 1.40, 1.26,  1.00,  0.61, 0.15, 0.35, 0.03, 1.45,  0.01, 0.00) },
     Emotion { name: "sadness", aliases: &["suru", "sad", "surullinen"],
-        voiced:  p(-1.38, 0.55, 0.80, -5.00, -1.00, 0.00, 0.10, 0.00, 1.12,  0.00),
-        whisper: p(-1.38, 0.55, 0.80, -5.00, -1.00, 0.20, 0.10, 0.00, 1.05,  0.00) },
+        voiced:  p(-1.63, 0.55, 0.78, -5.00, -1.00, 0.00, 0.10, 0.00, 1.07,  0.00, 0.00),
+        whisper: p(-1.63, 0.55, 0.80, -5.00, -0.97, 0.20, 0.10, 0.00, 1.09,  0.00, 0.00) },
     Emotion { name: "joy", aliases: &["ilo", "happy", "iloinen"],
-        voiced:  p( 2.75, 1.35, 1.06,  2.50,  0.19, 0.12, 0.00, 0.00, 0.95,  0.19),
-        whisper: p( 2.75, 1.35, 1.04,  2.53,  0.47, 0.03, 0.00, 0.00, 0.95,  0.35) },
+        voiced:  p( 2.62, 1.50, 1.06,  2.50,  0.24, 0.11, 0.00, 0.00, 0.95,  0.00, 0.00),
+        whisper: p( 2.62, 1.50, 1.04,  2.50,  0.48, 0.03, 0.00, 0.00, 0.95,  0.14, 0.00) },
 ];
 
 impl Emotion {

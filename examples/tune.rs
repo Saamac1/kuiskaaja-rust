@@ -4,7 +4,8 @@
 //! cargo run --release --example tune -- analyze a.wav [b.wav ...]   # piirteet, b.. suhteessa a:han
 //! cargo run --release --example tune -- report                      # nykyinen taulukko vs tavoitteet
 //! cargo run --release --example tune -- sweep tension -1 0 1         # yhden säätimen vaikutus
-//! cargo run --release --example tune -- tune                        # hae arvot, tulosta taulukko
+//! cargo run --release --example tune -- tune [tunne]                # hae arvot, tulosta taulukko
+//! cargo run --release --example tune -- calibrate                   # äänikohtaiset tension_up/down
 //! ```
 //!
 //! Tavoitteet ovat muutoksia neutraaliin samalla äänellä ja tekstillä. Ne ovat kvalitatiivisen
@@ -17,10 +18,12 @@ mod features;
 #[allow(dead_code)]
 mod emotion;
 
-use features::{analyze, read_wav, Features};
+use features::{analyze, analyze_opts, read_wav, Features};
 use kuiskaaja::{render_spans, Prosody, Span, Voice};
 
 const FS: u32 = 16000;
+/// `tune <tunne>` säätää vain yhden tunteen.
+static ONLY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 const TEXTS: &[&str] = &[
     "Minä olen tämän luurankoluolan vartija. Älä tule lähemmäksi.",
     "Huoneessa on 150 luurankoa, ja kengät hukassa.",
@@ -40,9 +43,9 @@ const WHISPER: &[&str] = &[
     "kertoja",
 ];
 
-/// Mitattavat muutokset neutraaliin: kesto ja tauot ln-suhteena, äänekkyys/kallistus/dynamiikka
+/// Mitattavat muutokset neutraaliin: artikulaatioaika (puhe ilman taukoja) ja tauot ln-suhteena, äänekkyys/kallistus/dynamiikka
 /// desibeleinä, F0 puolisävelinä, F0-vaihteluväli ln-suhteena.
-const FEATS: [&str; 7] = ["kesto", "tauot", "LUFS", "alpha", "dynamiikka", "F0", "F0-väli"];
+const FEATS: [&str; 7] = ["artik.", "tauot", "LUFS", "alpha", "dynamiikka", "F0", "F0-väli"];
 /// Virheen mittakaava: tämän verran poikkeamaa = yksi yksikkö kustannusta.
 const SCALE: [f32; 7] = [0.04, 0.12, 0.5, 1.0, 1.0, 0.75, 0.08];
 
@@ -57,7 +60,9 @@ struct Target {
 #[rustfmt::skip]
 const TARGETS: &[Target] = &[
     //                       kesto  tauot  LUFS  alpha  dynam  F0    F0-väli
-    Target { name: "anger",   d: [-0.12, -0.30,  5.0,  5.0,  1.5,  4.0,  0.40],
+    // vihan tauot ja F0-väli jätetään auki (NaN): staccato tauottaa sanat ja laskee jokaisen
+    // sanan lopun sävelen tarkoituksella
+    Target { name: "anger",   d: [-0.12, f32::NAN, 5.0, 5.0,  1.5,  4.0,  f32::NAN],
              bounds: &[("breath", 0.0, 0.05), ("tension", 0.3, 1.0), ("accent", 0.2, 1.5)] },
     Target { name: "fear",    d: [-0.22,  0.00,  1.0,  3.0,  0.0,  6.0,  0.30],
              bounds: &[("tension", 0.0, 1.0)] },
@@ -70,7 +75,7 @@ const TARGETS: &[Target] = &[
 fn deltas(n: &Features, e: &Features) -> [Option<f32>; 7] {
     let both = |a: Option<f32>, b: Option<f32>| a.zip(b);
     [
-        Some((e.dur / n.dur).ln()),
+        Some(((e.dur - e.pause) / (n.dur - n.pause)).ln()),
         Some(((e.pause + 0.05) / (n.pause + 0.05)).ln()),
         Some(e.lufs - n.lufs),
         Some(e.alpha - n.alpha),
@@ -100,10 +105,19 @@ fn cases(names: &[&str]) -> Vec<Case> {
 
 /// Kaikkien tapausten muutokset (rinnakkain).
 fn measure(cases: &[Case], p: &Prosody) -> Vec<[Option<f32>; 7]> {
+    measure_opts(cases, p, true)
+}
+
+fn measure_opts(cases: &[Case], p: &Prosody, f0: bool) -> Vec<[Option<f32>; 7]> {
     std::thread::scope(|s| {
         let hs: Vec<_> = cases
             .iter()
-            .map(|c| s.spawn(move || deltas(&c.neutral, &analyze(&render_spans(&[Span::new(c.text, *p)], &c.voice, FS), FS))))
+            .map(|c| {
+                s.spawn(move || {
+                    let x = render_spans(&[Span::new(c.text, *p)], &c.voice, FS);
+                    deltas(&c.neutral, &analyze_opts(&x, FS, f0))
+                })
+            })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     })
@@ -113,7 +127,7 @@ fn cost(ds: &[[Option<f32>; 7]], t: &Target) -> f32 {
     let mut sum = 0.0;
     for d in ds {
         for i in 0..7 {
-            if let Some(v) = d[i] {
+            if let Some(v) = d[i].filter(|_| !t.d[i].is_nan()) {
                 sum += ((v - t.d[i]) / SCALE[i]).powi(2);
             }
         }
@@ -154,7 +168,7 @@ fn print_header() {
 fn print_target(t: &Target, whisper: bool) {
     print!("  {:8}", "tavoite");
     for i in 0..7 {
-        if whisper && i >= 5 {
+        if (whisper && i >= 5) || t.d[i].is_nan() {
             print!(" {:>11}", "–");
         } else {
             print!(" {:+6.2}     ", t.d[i]);
@@ -234,8 +248,8 @@ fn optimize(cases: &[Case], start: Prosody, t: &Target, params: &[&str]) -> Pros
 
 fn fmt_p(p: &Prosody) -> String {
     format!(
-        "p({:5.2}, {:4.2}, {:4.2}, {:5.2}, {:5.2}, {:4.2}, {:4.2}, {:4.2}, {:4.2}, {:5.2})",
-        p.pitch_st, p.range, p.rate, p.gain_db, p.tension, p.breath, p.tremolo, p.jitter, p.pause_mul, p.accent
+        "p({:5.2}, {:4.2}, {:4.2}, {:5.2}, {:5.2}, {:4.2}, {:4.2}, {:4.2}, {:4.2}, {:5.2}, {:4.2})",
+        p.pitch_st, p.range, p.rate, p.gain_db, p.tension, p.breath, p.tremolo, p.jitter, p.pause_mul, p.accent, p.staccato
     )
 }
 
@@ -243,7 +257,7 @@ fn report_or_tune(tune: bool) {
     let classes = [("soinnilliset", VOICED, false), ("kuiskaavat", WHISPER, true)];
     let built: Vec<_> = classes.iter().map(|(_, names, _)| cases(names)).collect();
     let mut table = Vec::new();
-    for t in TARGETS {
+    for t in TARGETS.iter().filter(|t| ONLY.get().and_then(|o| o.as_deref()).is_none_or(|o| o == t.name)) {
         let e = emotion::EMOTIONS.iter().find(|e| e.name == t.name).unwrap();
         println!("\n{}:", t.name);
         let mut out = [Prosody::NEUTRAL; 2];
@@ -284,6 +298,71 @@ fn report_or_tune(tune: bool) {
     }
 }
 
+/// Äänikohtaiset jännittyneisyyden kertoimet: jokaiselle äänelle haetaan `tension_up`
+/// (viha, pelko, ilo) ja `tension_down` (suru), joilla tunteiden kirkkausmuutos (alpha) on sama
+/// kuin luokan (soinnilliset/kuiskaavat) keskiarvo kertoimella 1.
+fn calibrate() {
+    const ALPHA: usize = 3;
+    let emotions: Vec<_> = emotion::EMOTIONS.iter().filter(|e| e.name != "neutral").collect();
+    let alpha_of = |v: Voice, p: &Prosody| -> f32 {
+        let c = cases_for(v, false);
+        let ds = measure_opts(&c, p, false);
+        ds.iter().filter_map(|d| d[ALPHA]).sum::<f32>() / ds.len() as f32
+    };
+    let unit = |v: Voice| Voice { tension_up: 1.0, tension_down: 1.0, ..v };
+    let mut refs = std::collections::HashMap::new();
+    for (names, whisper) in [(VOICED, false), (WHISPER, true)] {
+        for e in &emotions {
+            let p = e.prosody(whisper);
+            let m = names.iter().map(|n| alpha_of(unit(Voice::by_name(n).unwrap()), &p)).sum::<f32>() / names.len() as f32;
+            refs.insert((whisper, e.name), m);
+        }
+    }
+    let grid: Vec<f32> = (3..=20).map(|k| k as f32 * 0.1).collect();
+    println!("{:20} {:>5} {:>5}   {}", "ääni", "up", "down", emotions.iter().map(|e| format!("{:>16}", e.name)).collect::<String>());
+    let mut spread = vec![(Vec::new(), Vec::new()); emotions.len()];
+    for v0 in kuiskaaja::VOICES {
+        let v = unit(*v0);
+        // suunnat ovat riippumattomia: ylös haetaan viha/pelko/ilo, alas suru
+        let mut best = (1.0f32, 1.0f32);
+        for (dir_up, sel) in [(true, true), (false, false)] {
+            let chosen: Vec<_> = emotions.iter().filter(|e| (e.prosody(v.whisper).tension >= 0.0) == sel).collect();
+            let err = |s: f32| -> f32 {
+                let vv = if dir_up { Voice { tension_up: s, ..v } } else { Voice { tension_down: s, ..v } };
+                chosen.iter().map(|e| (alpha_of(vv, &e.prosody(v.whisper)) - refs[&(v.whisper, e.name)]).powi(2)).sum()
+            };
+            let s = grid.iter().copied().min_by(|a, b| err(*a).total_cmp(&err(*b))).unwrap();
+            if dir_up { best.0 = s } else { best.1 = s }
+        }
+        let tuned = Voice { tension_up: best.0, tension_down: best.1, ..v };
+        print!("{:20} {:5.2} {:5.2}  ", v.name, best.0, best.1);
+        for (k, e) in emotions.iter().enumerate() {
+            let (b, a) = (alpha_of(v, &e.prosody(v.whisper)), alpha_of(tuned, &e.prosody(v.whisper)));
+            print!("  {b:+5.1} -> {a:+5.1}");
+            if v.name != "robotti" {
+                spread[k].0.push(b);
+                spread[k].1.push(a);
+            }
+        }
+        println!();
+    }
+    let sd = |x: &[f32]| {
+        let m = x.iter().sum::<f32>() / x.len() as f32;
+        (x.iter().map(|v| (v - m).powi(2)).sum::<f32>() / x.len() as f32).sqrt()
+    };
+    println!("\nkirkkausmuutoksen hajonta äänten välillä (dB, ilman robottia):");
+    for (e, (b, a)) in emotions.iter().zip(&spread) {
+        println!("  {:8} {:4.2} -> {:4.2}", e.name, sd(b), sd(a));
+    }
+}
+
+fn cases_for(voice: Voice, f0: bool) -> Vec<Case> {
+    TEXTS
+        .iter()
+        .map(|text| Case { voice, text, neutral: analyze_opts(&render_spans(&[Span::neutral(text)], &voice, FS), FS, f0) })
+        .collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -311,6 +390,7 @@ fn main() {
             }
         }
         Some("report") => report_or_tune(false),
+        Some("calibrate") => calibrate(),
         Some("sweep") if args.len() >= 3 => {
             let classes = [("soinnilliset", cases(VOICED)), ("kuiskaavat", cases(WHISPER))];
             let vals: Vec<f32> = args[2..].iter().map(|v| v.parse().expect("luku")).collect();
@@ -332,7 +412,10 @@ fn main() {
                 }
             }
         }
-        Some("tune") => report_or_tune(true),
+        Some("tune") => {
+            ONLY.set(args.get(1).cloned()).unwrap();
+            report_or_tune(true)
+        }
         _ => eprintln!("käyttö: tune analyze a.wav [b.wav ...] | report | tune"),
     }
 }

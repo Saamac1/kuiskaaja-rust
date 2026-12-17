@@ -7,6 +7,21 @@ use crate::voice::Voice;
 
 /// Huutomerkkiin päättyvän lauseen painotavujen lisäkorostus.
 const EXCL_ACCENT: f32 = 0.5;
+/// Staccaton sanaväliin lisäämä tauko (ms) täydellä voimakkuudella.
+const STACCATO_GAP_MS: f32 = 220.0;
+/// Staccaton sanan loppuvokaalin pidennys ja sävelen lasku täydellä voimakkuudella.
+const STACCATO_FINAL_LEN: f32 = 0.25;
+const STACCATO_FINAL_FALL: f32 = 0.10;
+
+/// Onko token `i` sanansa viimeinen vokaali (seuraava vokaali tulee vasta tauon jälkeen).
+fn word_final_vowel(t: &[Tok], i: usize) -> bool {
+    is_vowel(t[i].code)
+        && t[i + 1..]
+            .iter()
+            .take_while(|x| !is_pause(x.code))
+            .all(|x| !is_vowel(x.code))
+        && t[i + 1..].iter().any(|x| is_pause(x.code))
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Seg {
@@ -131,6 +146,9 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
             if v.whisper && s.code == ph::SP {
                 s.len *= 2; // kuiskaus: selvemmät sanarajat
             }
+            if s.code == ph::SP {
+                s.len += samples(STACCATO_GAP_MS * pro.staccato, ms);
+            }
             // tauon formantit: pidä edellisen arvot, ettei tasoitus hyppää
             (s.f1, s.f2, s.f3) = match seg.last() {
                 Some(l) => (l.f1, l.f2, l.f3),
@@ -173,6 +191,11 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
             }
             if info[i].halflong {
                 dm *= 1.0 + nat * 0.40;
+            }
+            if pro.staccato > 0.0 && word_final_vowel(t, i) {
+                // jokainen sana päättyy kuin oma lausahduksensa
+                dm *= 1.0 + STACCATO_FINAL_LEN * pro.staccato;
+                s.f0mul -= STACCATO_FINAL_FALL * pro.staccato;
             }
             if info[i].phrase_final {
                 dm *= 1.0 + nat * 0.30;

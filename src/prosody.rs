@@ -31,6 +31,9 @@ pub struct Prosody {
     pub pause_mul: f32,
     /// Painotavujen korostus (−1..2): sävelhuippu, kesto ja voimakkuus. Negatiivinen latistaa.
     pub accent: f32,
+    /// Sanojen erottelu (0..1): sanojen väliin tauko ja jokainen sana päättyy kuin oma
+    /// lausahduksensa (pidentyvä loppuvokaali, laskeva sävel) — "Älä. Tule. Lähemmäksi."
+    pub staccato: f32,
 }
 
 impl Prosody {
@@ -45,6 +48,7 @@ impl Prosody {
         jitter: 0.0,
         pause_mul: 1.0,
         accent: 0.0,
+        staccato: 0.0,
     };
 
     /// Lineaarinen sekoitus: `t = 0` antaa `self`, `t = 1` antaa `other`.
@@ -61,6 +65,7 @@ impl Prosody {
             jitter: l(self.jitter, other.jitter),
             pause_mul: l(self.pause_mul, other.pause_mul),
             accent: l(self.accent, other.accent),
+            staccato: l(self.staccato, other.staccato),
         }
     }
 
@@ -83,6 +88,7 @@ impl Prosody {
             jitter: c(self.jitter, 0.0, 0.2, 0.0),
             pause_mul: c(self.pause_mul, 0.0, 4.0, 1.0),
             accent: c(self.accent, -1.0, 2.0, 0.0),
+            staccato: c(self.staccato, 0.0, 1.0, 0.0),
         }
     }
 }

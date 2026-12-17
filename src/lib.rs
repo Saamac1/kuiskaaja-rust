@@ -48,7 +48,7 @@ pub const MAX_SAMPLE_RATE: u32 = 192_000;
 
 /// Äänekkyys, johon [`render`] ja [`say`] normalisoivat kaikki äänet (LUFS, ITU-R BS.1770).
 /// Huiput rajoitetaan pehmeästi enintään [`LIMIT_CEILING`]:iin.
-pub const TARGET_LUFS: f32 = -18.0;
+pub const TARGET_LUFS: f32 = -20.0;
 
 /// Renderöi tekstin liukulukunäytteiksi (mono). Kaikki äänet normalisoidaan samaan
 /// äänekkyyteen [`TARGET_LUFS`], joten kuiskaus kuuluu yhtä kovaa kuin soinnillinen ääni.

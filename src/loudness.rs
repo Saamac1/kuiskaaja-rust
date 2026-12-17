@@ -88,19 +88,63 @@ pub fn loudness_lufs(x: &[f32], sample_rate: u32) -> Option<f32> {
     Some(lufs(rel_mean) as f32)
 }
 
-/// Rajoittimen kynnys: tätä hiljaisemmat näytteet menevät läpi muuttumattomina.
-const LIMIT_KNEE: f32 = 0.8;
-/// Rajoittimen katto: ulostulo ei koskaan ylitä tätä.
-pub const LIMIT_CEILING: f32 = 0.98;
+/// Rajoittimen katto (−1 dBFS): ulostulo ei koskaan ylitä tätä.
+pub const LIMIT_CEILING: f32 = 0.89;
+/// Rajoittimen etukatselu ja vahvistuksen lasku (s): vahvistus alkaa laskea ennen huippua.
+const LIMIT_ATTACK_S: f32 = 0.003;
+/// Vahvistuksen palautuminen huipun jälkeen (s).
+const LIMIT_RELEASE_S: f32 = 0.080;
 
-/// Pehmeä rajoitin: lineaarinen kynnykseen asti, siitä tanh-käyrällä kattoa kohti.
-fn soft_limit(x: f32) -> f32 {
-    let a = x.abs();
-    if a <= LIMIT_KNEE {
-        return x;
+/// Huippurajoitin: laskee koko signaalin vahvistusta pehmeästi huippujen kohdalla
+/// (etukatselu ~3 ms, palautuminen ~80 ms), joten aaltomuoto ei vääristy. Aiempi
+/// näytekohtainen tanh-rajoitin säröi kovissa kohdissa (esim. vihan +5 dB).
+/// Signaali, jonka huiput ovat katon alla, palautetaan sellaisenaan.
+pub(crate) fn limit(x: &mut [f32], sample_rate: u32) {
+    let req: Vec<f32> = x.iter().map(|v| if v.abs() > LIMIT_CEILING { LIMIT_CEILING / v.abs() } else { 1.0 }).collect();
+    if req.iter().all(|&g| g >= 1.0) {
+        return;
     }
-    let room = LIMIT_CEILING - LIMIT_KNEE;
-    (LIMIT_KNEE + room * ((a - LIMIT_KNEE) / room).tanh()).copysign(x)
+    let fs = sample_rate as f32;
+    let a = ((LIMIT_ATTACK_S * fs) as usize).max(1);
+    let n = x.len();
+
+    // liukuva minimi ikkunassa [i - a, i + a] (monotoninen jono, O(n))
+    let mut m = vec![1.0f32; n];
+    let mut q: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut next = 0;
+    for (i, mi) in m.iter_mut().enumerate() {
+        while next < n && next <= i + a {
+            while q.back().is_some_and(|&b| req[b] >= req[next]) {
+                q.pop_back();
+            }
+            q.push_back(next);
+            next += 1;
+        }
+        while q.front().is_some_and(|&f| f + a < i) {
+            q.pop_front();
+        }
+        *mi = req[*q.front().unwrap()];
+    }
+
+    // pehmennys: taaksepäin (lasku ennen huippua) ja eteenpäin (palautuminen);
+    // kumpikin pitää vahvistuksen enintään vaaditulla tasolla
+    let ka = 1.0 - (-1.0 / (LIMIT_ATTACK_S * 0.5 * fs)).exp();
+    let kr = 1.0 - (-1.0 / (LIMIT_RELEASE_S * fs)).exp();
+    // käytännössä palautunut vahvistus pyöristetään ykköseksi, ettei kaukainen signaali muutu
+    let up = |g: f32, k: f32| {
+        let v = g + k * (1.0 - g);
+        if v > 1.0 - 1e-6 { 1.0 } else { v }
+    };
+    let mut g = m;
+    for i in (0..n.saturating_sub(1)).rev() {
+        g[i] = g[i].min(up(g[i + 1], ka));
+    }
+    for i in 1..n {
+        g[i] = g[i].min(up(g[i - 1], kr));
+    }
+    for (v, gi) in x.iter_mut().zip(&g) {
+        *v = (*v * gi).clamp(-LIMIT_CEILING, LIMIT_CEILING);
+    }
 }
 
 /// Skaalaa signaalin kohdeäänekkyyteen ja rajoittaa huiput. Hiljainen signaali palautetaan sellaisenaan.
@@ -114,8 +158,9 @@ pub(crate) fn normalize_with_gain(x: &mut [f32], gain: &[f32], sample_rate: u32,
     let Some(l) = loudness_lufs(x, sample_rate) else { return };
     let g = 10f32.powf((target_lufs - l) / 20.0);
     for (i, v) in x.iter_mut().enumerate() {
-        *v = soft_limit(*v * g * gain.get(i).copied().unwrap_or(1.0));
+        *v *= g * gain.get(i).copied().unwrap_or(1.0);
     }
+    limit(x, sample_rate);
 }
 
 #[cfg(test)]
@@ -151,14 +196,32 @@ mod tests {
     }
 
     #[test]
-    fn limiter_is_bounded_and_monotonic() {
-        let mut prev = 0.0;
-        for i in 0..=1000 {
-            let y = soft_limit(i as f32 / 100.0);
-            assert!(y >= prev && y <= LIMIT_CEILING);
-            prev = y;
-        }
-        assert_eq!(soft_limit(0.5), 0.5);
-        assert_eq!(soft_limit(-3.0), -soft_limit(3.0));
+    fn limiter_bounds_peaks_without_distortion() {
+        let fs = 16000;
+        // hiljainen osa + kova purske: purske rajoittuu, hiljainen osa ei muutu
+        let mut x = sine(440.0, 0.5, fs, 0.5);
+        x.extend(sine(440.0, 2.0, fs, 0.2));
+        x.extend(sine(440.0, 0.5, fs, 0.5));
+        let orig = x.clone();
+        limit(&mut x, fs);
+        assert!(x.iter().all(|v| v.abs() <= LIMIT_CEILING));
+        assert_eq!(&x[..4000], &orig[..4000], "kaukana purskeesta ei muutosta");
+        // vahvistus muuttuu pehmeästi: näytekohtainen vahvistus ei hyppää
+        let max_jump = (0..x.len() - 1)
+            .filter(|&i| orig[i].abs() > 0.3 && orig[i + 1].abs() > 0.3)
+            .map(|i| (x[i + 1] / orig[i + 1] - x[i] / orig[i]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_jump < 0.05, "vahvistus hyppää {max_jump}");
+        // sinin muoto säilyy purskeessa (ei litistymistä): huippu ~ katto, ei tasaista kattoa
+        let at_ceiling = x.iter().filter(|v| v.abs() > LIMIT_CEILING * 0.999).count();
+        assert!(at_ceiling < 200, "{at_ceiling} näytettä katossa");
+    }
+
+    #[test]
+    fn limiter_passes_quiet_signal() {
+        let mut x = sine(440.0, 0.8, 16000, 0.5);
+        let orig = x.clone();
+        limit(&mut x, 16000);
+        assert_eq!(x, orig);
     }
 }

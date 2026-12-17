@@ -69,8 +69,8 @@ fn gain_survives_normalization() {
     for v in VOICES {
         for db in [-6.0, 4.0] {
             let l = loudness_lufs(&whole(Prosody { gain_db: db, ..Prosody::NEUTRAL }, v), FS).unwrap();
-            // ylöspäin rajoitin voi syödä hieman
-            let tol = if db > 0.0 { 0.6 } else { 0.1 };
+            // ylöspäin huippurajoitin voi syödä hieman (mitattu enintään ~0,6 dB, ks. examples/headroom)
+            let tol = if db > 0.0 { 1.0 } else { 0.1 };
             assert!((l - (TARGET_LUFS + db)).abs() < tol, "{} {db:+} dB: {l:.2} LUFS", v.name);
         }
     }
@@ -119,6 +119,7 @@ fn extreme_values_are_clamped_and_finite() {
         jitter: 9.0,
         pause_mul: -1.0,
         accent: f32::INFINITY,
+        staccato: 7.0,
     };
     for v in VOICES {
         let x = render_spans(&[Span::neutral("Hei "), Span::new("sinä!", wild)], v, FS);
@@ -135,6 +136,17 @@ fn span_boundary_has_no_click() {
         let calm = render_spans(&[Span::new("aaaaaaaa", angry)], &v, FS);
         let max_step = |y: &[f32]| y.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
         assert!(max_step(&x) <= max_step(&calm) * 1.2, "{}: {} vs {}", v.name, max_step(&x), max_step(&calm));
+    }
+}
+
+#[test]
+fn staccato_separates_words() {
+    for v in [voice("mies"), voice("luurankovahti")] {
+        let base = whole(Prosody::NEUTRAL, &v).len() as f32;
+        let st = whole(Prosody { staccato: 1.0, ..Prosody::NEUTRAL }, &v).len() as f32;
+        // 7 sanaväliä × 220 ms / nopeus + loppuvokaalien pidennys
+        let added = (st - base) / FS as f32;
+        assert!(added > 7.0 * 0.22 / v.speed * 0.9, "{}: +{added:.2} s", v.name);
     }
 }
 

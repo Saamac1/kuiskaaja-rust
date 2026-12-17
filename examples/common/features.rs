@@ -82,6 +82,11 @@ fn db(x: f32) -> f32 {
 }
 
 pub fn analyze(x: &[f32], fs: u32) -> Features {
+    analyze_opts(x, fs, true)
+}
+
+/// Kuten [`analyze`], mutta `f0 = false` ohittaa hitaan perussävelen seurannan.
+pub fn analyze_opts(x: &[f32], fs: u32, f0: bool) -> Features {
     let fsf = fs as f32;
     let hop = (HOP_S * fsf) as usize;
     let win = (WIN_S * fsf) as usize;
@@ -167,7 +172,7 @@ pub fn analyze(x: &[f32], fs: u32) -> Features {
     let (lag_lo, lag_hi) = ((fsf / 600.0) as usize, (fsf / 50.0) as usize);
     let mut f0s = Vec::new();
     let mut nact = 0;
-    for f in (first..=last).filter(|&f| active[f]) {
+    for f in (first..=last).filter(|&f| f0 && active[f]) {
         let s = f * hop;
         if s + aw + lag_hi > x.len() {
             break;

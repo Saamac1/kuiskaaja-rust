@@ -175,7 +175,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
             sbw1 += ka * ((if s.nasal { 2.0 } else { 1.0 }) - sbw1);
             sp.toward(&s.pro, kpr);
         }
-        let tension = sp.tension;
+        let tension = (sp.tension * if sp.tension >= 0.0 { v.tension_up } else { v.tension_down }).clamp(-1.5, 1.5);
         if v.whisper {
             t_asp = if t_asp > 0.0 { t_asp } else { t_av * 0.8 };
             t_av = 0.0;
