@@ -30,6 +30,9 @@ pub const END: u8 = b'.';
 pub const Q: u8 = b'?';
 /// huudahdus
 pub const EXCL: u8 = b'!';
+/// Ääntelytapahtumat (eivät ole taulukossa, segs rakentaa ne itse): `[nauru]` ja `[huokaus]`.
+pub const LAUGH: u8 = b'@';
+pub const SIGH: u8 = b'~';
 
 pub const LONG_MUL_VOWEL: f32 = 1.9;
 /// Suomen pitkä konsonantti on n. 2–3-kertainen lyhyeen; 1,8 kuulosti lyhyeltä ("kalloon" -> "kaloon").
@@ -114,6 +117,11 @@ pub const PHONEMES: &[Phoneme] = &[
 
 pub fn find(code: u8) -> Option<&'static Phoneme> {
     PHONEMES.iter().find(|p| p.code == code)
+}
+
+/// Ääntelytapahtuma (nauru, huokaus)?
+pub fn is_event(c: u8) -> bool {
+    c == LAUGH || c == SIGH
 }
 
 pub fn is_vowel(code: u8) -> bool {

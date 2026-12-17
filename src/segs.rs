@@ -1,6 +1,6 @@
 //! Tokenit -> segmentit: kestot, painotus, klusiilien sulkeuma + purkaus, koartikulaatio.
 
-use crate::phonemes::{self as ph, is_front, is_pause, is_vowel, Phoneme, NG};
+use crate::phonemes::{self as ph, is_event, is_front, is_pause, is_vowel, Phoneme, LAUGH, NG, SIGH, SP};
 use crate::prosody::Prosody;
 use crate::text::{analyse, Tok};
 use crate::voice::Voice;
@@ -12,6 +12,81 @@ const STACCATO_GAP_MS: f32 = 220.0;
 /// Staccaton sanan loppuvokaalin pidennys ja sävelen lasku täydellä voimakkuudella.
 const STACCATO_FINAL_LEN: f32 = 0.25;
 const STACCATO_FINAL_FALL: f32 = 0.10;
+
+/// Hätäisyys: sanakohtaisen tempon vaihtelu (±); sanavälit kutistuvat, sanat juoksevat yhteen.
+const HESITATE_TEMPO: f32 = 0.25;
+/// Venytys: sanan ja fraasin loppuvokaalin pidennys, sävelen lasku ja sanavälin lisätauko (ms).
+const DRAG_FINAL_LEN: f32 = 0.45;
+const DRAG_PHRASE_LEN: f32 = 0.50;
+const DRAG_FINAL_FALL: f32 = 0.06;
+const DRAG_GAP_MS: f32 = 60.0;
+/// Hyppivä rytmi: painotavun sävelnousu ja kestomuutos.
+const BOUNCE_F0: f32 = 0.14;
+const BOUNCE_LEN: f32 = 0.15;
+
+/// Toistettava näennäissatunnaisluku 0..1 (sama teksti kuulostaa joka kerta samalta).
+fn hash01(x: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// Nauru: henkäys + lyhyt vokaali muutaman kerran (~5 Hz), sävel ja voimakkuus laskevat.
+fn push_laugh(seg: &mut Vec<Seg>, base: Seg, ms: f32) {
+    const PULSES: usize = 5;
+    let a = ph::find(b'a').expect("a");
+    let h = ph::find(b'h').expect("h");
+    for k in 0..PULSES {
+        let amp = 1.0 - 0.12 * k as f32;
+        let fm = (a.f1 + 50.0, a.f2, a.f3);
+        let mut hs = Seg { code: b'h', asp: h.asp * 1.5 * amp, len: samples(75.0, ms), ..base };
+        (hs.f1, hs.f2, hs.f3) = fm;
+        seg.push(hs);
+        let last = k + 1 == PULSES;
+        let mut vs = Seg {
+            code: b'a',
+            vowel: true,
+            stressed: true,
+            av: a.av * 0.85 * amp,
+            asp: 0.22 * amp, // henkäisevä
+            f0mul: 0.55 - 0.065 * k as f32,
+            len: samples(if last { 150.0 } else { 105.0 }, ms),
+            ..base
+        };
+        (vs.f1, vs.f2, vs.f3) = fm;
+        seg.push(vs);
+    }
+    let mut tail = Seg { code: b'h', asp: h.asp * 0.6, len: samples(90.0, ms), ..base };
+    (tail.f1, tail.f2, tail.f3) = (a.f1, a.f2, a.f3);
+    seg.push(tail);
+}
+
+/// Huokaus: kuuluva sisäänhengitys, tauko ja henkäisevä uloshengitys laskevalla sävelellä,
+/// perään tauko, jotta seuraava sana alkaa puhtaasti.
+fn push_sigh(seg: &mut Vec<Seg>, base: Seg, ms: f32) {
+    let h = ph::find(b'h').expect("h");
+    let mut inhale = Seg { code: b'h', asp: h.asp * 0.55, len: samples(240.0, ms), ..base };
+    (inhale.f1, inhale.f2, inhale.f3) = (500.0, 1700.0, 2700.0);
+    seg.push(inhale);
+    seg.push(Seg { code: SP, len: samples(70.0, ms), ..inhale });
+    let mut ex = Seg { code: b'h', asp: h.asp * 1.6, len: samples(90.0, ms), ..base };
+    (ex.f1, ex.f2, ex.f3) = (650.0, 1200.0, 2500.0);
+    seg.push(ex);
+    seg.push(Seg {
+        vowel: true,
+        stressed: true,
+        code: b'a',
+        av: 0.35,
+        asp: h.asp * 1.2,
+        f0mul: -0.12,
+        len: samples(230.0, ms),
+        ..ex
+    });
+    seg.push(Seg { asp: h.asp * 0.7, len: samples(120.0, ms), ..ex });
+    seg.push(Seg { code: SP, vowel: false, av: 0.0, asp: 0.0, len: samples(180.0, ms), ..ex });
+}
 
 /// Onko token `i` sanansa viimeinen vokaali (seuraava vokaali tulee vasta tauon jälkeen).
 fn word_final_vowel(t: &[Tok], i: usize) -> bool {
@@ -116,12 +191,28 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
     };
 
     for i in 0..nt {
-        let Some(p) = ph::find(t[i].code) else { continue };
         let mut pro = prosody[t[i].span];
+        if is_event(t[i].code) {
+            let ms = fs / 1000.0 / (v.speed * pro.rate);
+            let base = Seg { code: SP, sentence: info[i].sentence, pro, ..Default::default() };
+            if t[i].code == LAUGH {
+                push_laugh(&mut seg, base, ms);
+            } else if t[i].code == SIGH {
+                push_sigh(&mut seg, base, ms);
+            }
+            (word_start, stress_open) = (true, false);
+            continue;
+        }
+        let Some(p) = ph::find(t[i].code) else { continue };
         if info[i].exclaim {
             pro.accent += EXCL_ACCENT;
         }
-        let ms = fs / 1000.0 / (v.speed * pro.rate);
+        let mut ms = fs / 1000.0 / (v.speed * pro.rate);
+        if pro.hesitate > 0.0 {
+            // sanakohtainen tempo vaihtelee: osa sanoista kiirehtii, osa takeltelee
+            let r = hash01((info[i].sentence as u32) << 12 | info[i].word as u32) * 2.0 - 1.0;
+            ms /= 1.0 + HESITATE_TEMPO * pro.hesitate * r;
+        }
         let mut s = Seg {
             f1: p.f1,
             f2: p.f2,
@@ -146,8 +237,12 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
             if v.whisper && s.code == ph::SP {
                 s.len *= 2; // kuiskaus: selvemmät sanarajat
             }
-            if s.code == ph::SP {
+            if s.code == SP {
                 s.len += samples(STACCATO_GAP_MS * pro.staccato, ms);
+                s.len += samples(DRAG_GAP_MS * pro.drag, ms);
+                if pro.hesitate > 0.0 {
+                    s.len = (s.len as f32 * (1.0 - pro.hesitate)) as usize;
+                }
             }
             // tauon formantit: pidä edellisen arvot, ettei tasoitus hyppää
             (s.f1, s.f2, s.f3) = match seg.last() {
@@ -176,6 +271,8 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
                 s.stressed = true;
                 dm *= 1.0 + nat * 0.10;
                 dm *= 1.0 + 0.15 * pro.accent;
+                s.f0mul += BOUNCE_F0 * pro.bounce;
+                dm *= 1.0 + BOUNCE_LEN * pro.bounce;
                 let acc_amp = (1.0 + 0.5 * pro.accent).max(0.3);
                 s.av *= acc_amp;
                 s.asp *= acc_amp;
@@ -185,6 +282,7 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
                     s.f0mul = nat * 0.30 * (0.22 - 0.12 * wf) * acc_f0;
                 }
                 // painottomat tavut heikkenevät korostettaessa: kontrasti kasvaa
+                dm *= 1.0 - BOUNCE_LEN * pro.bounce;
                 let unacc_amp = (1.0 - 0.2 * pro.accent).clamp(0.4, 1.3);
                 s.av *= unacc_amp;
                 s.asp *= unacc_amp;
@@ -197,8 +295,13 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
                 dm *= 1.0 + STACCATO_FINAL_LEN * pro.staccato;
                 s.f0mul -= STACCATO_FINAL_FALL * pro.staccato;
             }
+            if pro.drag > 0.0 && word_final_vowel(t, i) {
+                dm *= 1.0 + DRAG_FINAL_LEN * pro.drag;
+                s.f0mul -= DRAG_FINAL_FALL * pro.drag;
+            }
             if info[i].phrase_final {
                 dm *= 1.0 + nat * 0.30;
+                dm *= 1.0 + DRAG_PHRASE_LEN * pro.drag;
             }
         } else if !word_start && stress_open {
             stress_open = false; // ensimmäinen tavu päättyi

@@ -21,6 +21,10 @@ const WHISPER_PITCH_FORMANT: f32 = 0.15;
 /// tasainen kohina koko purkauksen ajan kuulosti frikatiivilta ("ts", "kch").
 const BURST_HOLD: f32 = 0.005;
 const BURST_TAU: f32 = 0.005;
+/// Prosodian vapinan sävelvärinän syvyys (osuus F0:sta) täydellä vapinalla.
+const TREMOLO_F0: f32 = 0.04;
+/// Nauravan puheen sykkeen taajuus (Hz).
+const LAUGH_HZ: f32 = 4.5;
 /// Prosodian vaihdon tasoitus (s).
 const PROSODY_TAU: f32 = 0.06;
 /// normalisoinnin huippu
@@ -87,6 +91,8 @@ struct Smooth {
     breath: f32,
     tremolo: f32,
     jitter: f32,
+    smile: f32,
+    laugh: f32,
 }
 
 impl Smooth {
@@ -99,6 +105,8 @@ impl Smooth {
             breath: p.breath,
             tremolo: p.tremolo,
             jitter: p.jitter,
+            smile: p.smile,
+            laugh: p.laugh,
         }
     }
 
@@ -110,6 +118,8 @@ impl Smooth {
         self.breath += k * (p.breath - self.breath);
         self.tremolo += k * (p.tremolo - self.tremolo);
         self.jitter += k * (p.jitter - self.jitter);
+        self.smile += k * (p.smile - self.smile);
+        self.laugh += k * (p.laugh - self.laugh);
     }
 }
 
@@ -184,6 +194,14 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
                 t_af *= WHISPER_FRIC * (1.0 + 0.5 * tension).max(0.2);
             }
         }
+        if sp.laugh > 0.0 && s.is_some_and(|s| s.vowel) {
+            // naurava puhe: vokaali sykkii henkäyksinä
+            let m = 0.5 - 0.5 * (2.0 * PI * LAUGH_HZ * nf / fs).cos();
+            let dip = sp.laugh * m;
+            let av0 = s.map_or(0.0, |s| s.av);
+            t_av *= 1.0 - 0.6 * dip;
+            t_asp = t_asp * (1.0 - 0.4 * dip) + if v.whisper { 0.0 } else { 0.35 * dip * av0 };
+        }
         let trem = (v.tremolo + sp.tremolo).min(1.0);
         if trem > 0.0 {
             // vapina: hidas amplitudimodulaatio
@@ -216,6 +234,8 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         }
         f0t *= 1.0 - 0.35 * cw;
         f0t *= (sp.pitch_st / 12.0).exp2();
+        // prosodian vapina värisyttää myös säveltä (pelko); äänen oma vapina vain voimakkuutta
+        f0t *= 1.0 + TREMOLO_F0 * sp.tremolo * (2.0 * PI * 5.5 * nf / fs).sin();
         sf0 += kp * (f0t - sf0);
 
         // resonaattorikertoimet harvemmin
@@ -225,9 +245,11 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
                 fsc *= (sp.pitch_st * WHISPER_PITCH_FORMANT / 12.0).exp2();
             }
             let bw = v.bwmul * (1.0 - 0.15 * tension);
-            r1.set(sf1 * fsc + wf1, 70.0 * bw * sbw1 * wbw, fs);
-            r2.set(sf2 * fsc, 100.0 * bw, fs);
-            r3.set(sf3 * fsc, 150.0 * bw, fs);
+            // hymy: huulten levitys nostaa formantteja (eniten F2)
+            let sm = sp.smile;
+            r1.set(sf1 * fsc * (1.0 + 0.03 * sm) + wf1, 70.0 * bw * sbw1 * wbw, fs);
+            r2.set(sf2 * fsc * (1.0 + 0.08 * sm), 100.0 * bw, fs);
+            r3.set(sf3 * fsc * (1.0 + 0.05 * sm), 150.0 * bw, fs);
             r4.set(3500.0 * fsc, 250.0 * bw, fs);
             if let Some(s) = s.filter(|s| s.ffc > 0.0) {
                 fb.set(s.ffc * (0.5 + 0.5 * fsc), s.fbw, fs);

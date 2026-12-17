@@ -34,6 +34,18 @@ pub struct Prosody {
     /// Sanojen erottelu (0..1): sanojen väliin tauko ja jokainen sana päättyy kuin oma
     /// lausahduksensa (pidentyvä loppuvokaali, laskeva sävel) — "Älä. Tule. Lähemmäksi."
     pub staccato: f32,
+    /// Hätäinen rytmi (0..1): sanat juoksevat yhteen ilman välejä ja sanojen tempo vaihtelee
+    /// ("älää tule lähemmäksi!"). Pelko.
+    pub hesitate: f32,
+    /// Venyvä puhe (0..1): sanojen ja fraasien loppuvokaalit pitenevät ja sävel laskee niissä,
+    /// sanavälit pitenevät. Suru.
+    pub drag: f32,
+    /// Hyppivä rytmi (0..1): painotavut nousevat ja pitenevät, painottomat lyhenevät. Ilo.
+    pub bounce: f32,
+    /// Hymyääni (0..1): huulten levitys nostaa formantteja. Ilo.
+    pub smile: f32,
+    /// Naurava puhe (0..1): vokaaleissa sykkivä (~4,5 Hz) henkäisy. Ilo.
+    pub laugh: f32,
 }
 
 impl Prosody {
@@ -49,6 +61,11 @@ impl Prosody {
         pause_mul: 1.0,
         accent: 0.0,
         staccato: 0.0,
+        hesitate: 0.0,
+        drag: 0.0,
+        bounce: 0.0,
+        smile: 0.0,
+        laugh: 0.0,
     };
 
     /// Lineaarinen sekoitus: `t = 0` antaa `self`, `t = 1` antaa `other`.
@@ -66,6 +83,11 @@ impl Prosody {
             pause_mul: l(self.pause_mul, other.pause_mul),
             accent: l(self.accent, other.accent),
             staccato: l(self.staccato, other.staccato),
+            hesitate: l(self.hesitate, other.hesitate),
+            drag: l(self.drag, other.drag),
+            bounce: l(self.bounce, other.bounce),
+            smile: l(self.smile, other.smile),
+            laugh: l(self.laugh, other.laugh),
         }
     }
 
@@ -89,6 +111,11 @@ impl Prosody {
             pause_mul: c(self.pause_mul, 0.0, 4.0, 1.0),
             accent: c(self.accent, -1.0, 2.0, 0.0),
             staccato: c(self.staccato, 0.0, 1.0, 0.0),
+            hesitate: c(self.hesitate, 0.0, 1.0, 0.0),
+            drag: c(self.drag, 0.0, 1.0, 0.0),
+            bounce: c(self.bounce, 0.0, 1.0, 0.0),
+            smile: c(self.smile, 0.0, 1.0, 0.0),
+            laugh: c(self.laugh, 0.0, 1.0, 0.0),
         }
     }
 }

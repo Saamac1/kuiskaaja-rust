@@ -120,6 +120,11 @@ fn extreme_values_are_clamped_and_finite() {
         pause_mul: -1.0,
         accent: f32::INFINITY,
         staccato: 7.0,
+        hesitate: -3.0,
+        drag: 5.0,
+        bounce: f32::NAN,
+        smile: 9.0,
+        laugh: 9.0,
     };
     for v in VOICES {
         let x = render_spans(&[Span::neutral("Hei "), Span::new("sinä!", wild)], v, FS);

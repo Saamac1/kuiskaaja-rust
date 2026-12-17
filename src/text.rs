@@ -1,8 +1,17 @@
 //! Teksti -> foneemikoodit -> tokenit, sekä tavu-, sana- ja lausetiedot.
 
 use crate::phonemes::{
-    self as ph, is_pause, is_sentence_end, is_vowel, AE, COM, END, EXCL, NG, OE, Q, SP,
+    self as ph, is_pause, is_sentence_end, is_vowel, AE, COM, END, EXCL, LAUGH, NG, OE, Q, SIGH, SP,
 };
+
+/// Hakasulkeissa annettavat ääntelytapahtumat.
+fn event(tag: &str) -> Option<u8> {
+    match tag.trim().to_lowercase().as_str() {
+        "nauru" | "laugh" => Some(LAUGH),
+        "huokaus" | "sigh" => Some(SIGH),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tok {
@@ -26,14 +35,23 @@ impl Raw {
     }
 
     /// Lisää tekstin raakakoodeiksi. Numerot pitää laajentaa ennen tätä.
-    /// Hakasulkeissa oleva teksti ohitetaan (varattu merkinnöille, esim. `[emotion: anger]`).
+    /// Hakasulkeissa oleva teksti ohitetaan (varattu merkinnöille, esim. `[emotion: anger]`),
+    /// paitsi ääntelytapahtumat `[nauru]`/`[laugh]` ja `[huokaus]`/`[sigh]`, jotka ovat omia sanojaan.
     pub fn append(&mut self, s: &str, span: usize) {
-        let mut in_tag = false;
+        let mut tag: Option<String> = None;
         for ch in s.chars() {
             match ch {
-                '[' => in_tag = true,
-                ']' if in_tag => in_tag = false,
-                _ if in_tag => {}
+                '[' => tag = Some(String::new()),
+                ']' if tag.is_some() => {
+                    if let Some(e) = event(&tag.take().unwrap_or_default()) {
+                        if self.codes.last().is_some_and(|&c| !is_pause(c)) {
+                            self.push(SP, span);
+                        }
+                        self.push(e, span);
+                        self.push(SP, span);
+                    }
+                }
+                _ if tag.is_some() => tag.as_mut().unwrap().push(ch),
                 'ä' | 'Ä' => self.push(AE, span),
                 'ö' | 'Ö' => self.push(OE, span),
                 'å' | 'Å' => self.push(b'o', span),
@@ -260,6 +278,12 @@ mod tests {
         assert_eq!(codes("Mitä?"), "mitA?");
         assert_eq!(codes("Älä!!!"), "AlA!");
         assert_eq!(codes("Ei. , no"), "ei.no");
+    }
+
+    #[test]
+    fn events_are_words() {
+        assert_eq!(codes("ha [nauru]hei[huokaus]"), "ha @ hei ~ ");
+        assert_eq!(codes("[Laugh] [SIGH] [nauruu]"), "@ ~ ");
     }
 
     #[test]

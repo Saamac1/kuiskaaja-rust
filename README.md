@@ -27,6 +27,11 @@ Tekstissä voi olla tunnetageja: `[emotion: anger]`, `[emotion: anger 0.6]` (voi
 Tagi on voimassa seuraavaan tunnetagiin asti. Tunteet: `neutral`, `anger`/`viha`,
 `fear`/`pelko`, `sadness`/`suru`, `joy`/`ilo`.
 
+Tunteilla on oma rytminsä: viha erottelee sanat ("Älä. Tule. Lähemmäksi."), pelko on hätäinen
+ja vapiseva (sanat juoksevat yhteen), suru hidas ja venyvä ja alkaa huokauksella, ilo hymyilevä
+ja hyppivä ja päättyy nauruun. Ääntelyt voi kirjoittaa myös itse: `[nauru]`/`[laugh]` ja
+`[huokaus]`/`[sigh]`. Alle 0,5:n voimakkuudella tunne ei lisää ääntelyjä.
+
 Tunnetaulukko (`src/emotion.rs`) on kokeellinen ja kuuluu `puhu`-komentoon, ei kirjastoon:
 kirjasto ei tiedä tunteista mitään. Varsinainen tunnekirjasto tulee ylemmälle tasolle
 (moottoriin), joka kääntää tunteen kirjaston prosodiasäätimiksi (`Prosody`).
@@ -64,8 +69,13 @@ let x = kuiskaaja::render_spans(
 
 `Prosody`-säätimet ovat suhteellisia äänen omiin arvoihin: `pitch_st` (puolisävelet), `range`,
 `rate`, `gain_db`, `tension` (−1 veltto .. +1 jännittynyt), `breath`, `tremolo`, `jitter`,
-`pause_mul` ja `accent` (painotavujen korostus). Spanista toiseen siirrytään pehmeästi (~60 ms).
-Hakasulkeissa oleva teksti ohitetaan aina, joten tagit eivät koskaan päädy puheeksi.
+`pause_mul`, `accent` (painotavujen korostus) sekä rytmi ja äänenlaatu: `staccato` (sanat
+erillään), `hesitate` (hätäinen), `drag` (venyvä), `bounce` (hyppivä), `smile` (hymyääni) ja
+`laugh` (naurava puhe). Spanista toiseen siirrytään pehmeästi (~60 ms). Äänikohtaiset
+`Voice::tension_up`/`tension_down` tasaavat jännittyneisyyden vaikutuksen äänten välillä
+(`cargo run --release --example tune -- calibrate`).
+Hakasulkeissa oleva teksti ohitetaan aina, joten tagit eivät koskaan päädy puheeksi, paitsi
+ääntelyt `[nauru]`/`[laugh]` ja `[huokaus]`/`[sigh]`.
 
 Kaikki äänet normalisoidaan samaan äänekkyyteen, −20 LUFS (ITU-R BS.1770,
 `TARGET_LUFS`), joten kuiskaus kuuluu yhtä kovaa kuin soinnillinen ääni. `gain_db`

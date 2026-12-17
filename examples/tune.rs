@@ -248,8 +248,8 @@ fn optimize(cases: &[Case], start: Prosody, t: &Target, params: &[&str]) -> Pros
 
 fn fmt_p(p: &Prosody) -> String {
     format!(
-        "p({:5.2}, {:4.2}, {:4.2}, {:5.2}, {:5.2}, {:4.2}, {:4.2}, {:4.2}, {:4.2}, {:5.2}, {:4.2})",
-        p.pitch_st, p.range, p.rate, p.gain_db, p.tension, p.breath, p.tremolo, p.jitter, p.pause_mul, p.accent, p.staccato
+        "p({:5.2}, {:4.2}, {:4.2}, {:5.2}, {:5.2}, {:4.2}, {:4.2}, {:4.2}, {:4.2}, {:5.2})",
+        p.pitch_st, p.range, p.rate, p.gain_db, p.tension, p.breath, p.tremolo, p.jitter, p.pause_mul, p.accent
     )
 }
 
