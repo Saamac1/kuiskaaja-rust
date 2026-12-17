@@ -1,21 +1,26 @@
-//! puhu [-v ääni] [-n luonnollisuus] [-w tiedosto.wav] [-r näytetaajuus] [-l] "teksti"
+//! puhu [-v ääni] [-e tunne] [-n luonnollisuus] [-w tiedosto.wav] [-r näytetaajuus] [-l] "teksti"
 //!
 //! Ilman -w:tä puhe soitetaan macOS:n afplay-komennolla väliaikaisen WAV-tiedoston kautta.
+//! Tekstissä voi olla tunnetageja, esim. "Olen vartija. [emotion: anger]Älä tule lähemmäksi!"
 
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use kuiskaaja::{Voice, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
+use kuiskaaja::{Prosody, Span, Voice, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
-const USAGE: &str = "käyttö: puhu [-v ääni] [-n luonnollisuus 0..1] [-w tiedosto.wav] [-r näytetaajuus] [-l] \"teksti\"";
+mod emotion;
+
+const USAGE: &str = "käyttö: puhu [-v ääni] [-e \"tunne [voimakkuus]\"] [-n luonnollisuus 0..1] [-w tiedosto.wav] [-r näytetaajuus] [-l] \"teksti\"
+  tunnetagit tekstissä: [emotion: anger], [emotion: anger 0.6], [/emotion]   (suomeksi [tunne: viha])";
 
 struct Args {
     voice: String,
     wav: Option<PathBuf>,
     rate: u32,
     natural: Option<f32>,
+    emotion: Prosody,
     text: String,
 }
 
@@ -25,6 +30,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         wav: None,
         rate: 16000,
         natural: None,
+        emotion: Prosody::NEUTRAL,
         text: "Tervetuloa luolaan.".into(),
     };
     let mut it = std::env::args().skip(1);
@@ -33,6 +39,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         match arg.as_str() {
             "-v" => a.voice = val("-v")?,
             "-w" => a.wav = Some(val("-w")?.into()),
+            "-e" => a.emotion = emotion::lookup(&val("-e")?)?,
             "-r" => {
                 let s = val("-r")?;
                 a.rate = s
@@ -52,6 +59,10 @@ fn parse_args() -> Result<Option<Args>, String> {
                 for name in Voice::names() {
                     println!("{name}");
                 }
+                return Ok(None);
+            }
+            "--emotions" => {
+                println!("{}", emotion::names());
                 return Ok(None);
             }
             "-h" | "--help" => {
@@ -90,7 +101,12 @@ fn run() -> Result<(), String> {
     if let Some(n) = a.natural {
         voice.natural = n;
     }
-    let samples = kuiskaaja::say(&a.text, &voice, a.rate);
+    let parsed = emotion::parse(&a.text, a.emotion);
+    for w in &parsed.warnings {
+        eprintln!("varoitus: {w}");
+    }
+    let spans: Vec<Span> = parsed.spans.iter().map(|(t, p)| Span::new(t, *p)).collect();
+    let samples = kuiskaaja::say_spans(&spans, &voice, a.rate);
     match &a.wav {
         Some(path) => write_wav(path, &samples, a.rate),
         None => play(&samples, a.rate),

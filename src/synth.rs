@@ -3,7 +3,8 @@
 use std::f32::consts::PI;
 
 use crate::dsp::{rosenberg_d, Bpf, Reso, Rng};
-use crate::phonemes::is_stop;
+use crate::phonemes::{is_stop, Q};
+use crate::prosody::Prosody;
 use crate::segs::Seg;
 use crate::voice::Voice;
 
@@ -12,6 +13,10 @@ const ASP_GAIN: f32 = 0.6;
 const PRE_EMPH: f32 = 2.0;
 const WHISPER_FRIC: f32 = 1.6;
 const WHISPER_PRE: f32 = 0.8;
+/// Kuiskauksessa sävelsiirto näkyy formanttien siirtona: osuus oktaavista.
+const WHISPER_PITCH_FORMANT: f32 = 0.15;
+/// Prosodian vaihdon tasoitus (s).
+const PROSODY_TAU: f32 = 0.06;
 /// normalisoinnin huippu
 const PEAK: f32 = 0.85;
 
@@ -20,22 +25,97 @@ fn smooth_k(tau: f32, fs: f32) -> f32 {
     1.0 - (-1.0 / (tau * fs)).exp()
 }
 
-pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
-    let Some(first) = seg.first() else { return Vec::new() };
+/// Synteesin tulos: näytteet sekä näytekohtainen voimakkuuskerroin, joka kerrotaan
+/// signaaliin vasta tasonormalisoinnin jälkeen.
+pub struct Output {
+    pub samples: Vec<f32>,
+    pub gain: Vec<f32>,
+}
 
-    let mut total = 0usize;
-    let mut last_voiced_end = 0usize;
-    for s in seg {
-        total += s.len;
-        if s.av > 0.0 || s.af > 0.0 {
-            last_voiced_end = total;
+/// Lauseen sijainti näytteinä intonaatiota varten.
+struct Sentence {
+    start: f32,
+    /// viimeisen soinnillisen (tai frikatiivi-) segmentin loppu
+    voiced_end: f32,
+    /// deklinaation loppukohta
+    end_ref: f32,
+    question: bool,
+}
+
+fn sentences(seg: &[Seg], total: usize) -> Vec<Sentence> {
+    let n = seg.last().map_or(0, |s| s.sentence + 1);
+    let mut out: Vec<Sentence> = Vec::with_capacity(n);
+    let mut pos = 0usize;
+    let mut i = 0;
+    while i < seg.len() {
+        let id = seg[i].sentence;
+        let start = pos;
+        let mut voiced_end = None;
+        let mut last_code = 0;
+        while i < seg.len() && seg[i].sentence == id {
+            pos += seg[i].len;
+            if seg[i].av > 0.0 || seg[i].af > 0.0 {
+                voiced_end = Some(pos);
+            }
+            last_code = seg[i].code;
+            i += 1;
+        }
+        let end = if i == seg.len() { total } else { pos };
+        out.push(Sentence {
+            start: start as f32,
+            voiced_end: voiced_end.unwrap_or(start) as f32,
+            end_ref: voiced_end.unwrap_or(end) as f32,
+            question: last_code == Q,
+        });
+    }
+    out
+}
+
+/// Prosodian näytteittäin tasoitetut arvot.
+#[derive(Clone, Copy)]
+struct Smooth {
+    pitch_st: f32,
+    range: f32,
+    gain_db: f32,
+    tension: f32,
+    breath: f32,
+    tremolo: f32,
+    jitter: f32,
+}
+
+impl Smooth {
+    fn new(p: &Prosody) -> Self {
+        Smooth {
+            pitch_st: p.pitch_st,
+            range: p.range,
+            gain_db: p.gain_db,
+            tension: p.tension,
+            breath: p.breath,
+            tremolo: p.tremolo,
+            jitter: p.jitter,
         }
     }
+
+    fn toward(&mut self, p: &Prosody, k: f32) {
+        self.pitch_st += k * (p.pitch_st - self.pitch_st);
+        self.range += k * (p.range - self.range);
+        self.gain_db += k * (p.gain_db - self.gain_db);
+        self.tension += k * (p.tension - self.tension);
+        self.breath += k * (p.breath - self.breath);
+        self.tremolo += k * (p.tremolo - self.tremolo);
+        self.jitter += k * (p.jitter - self.jitter);
+    }
+}
+
+pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
+    let Some(first) = seg.first() else { return Output { samples: Vec::new(), gain: Vec::new() } };
+
+    let mut total: usize = seg.iter().map(|s| s.len).sum();
     total += (fs / 10.0) as usize; // häntä kaiulle
-    let end_ref = if last_voiced_end > 0 { last_voiced_end } else { total } as f32;
-    let lve = last_voiced_end as f32;
+    let sents = sentences(seg, total);
 
     let mut buf = vec![0.0f32; total];
+    let mut gain = vec![1.0f32; total];
     let mut rng = Rng::new(0x1234_5678);
     let mut rng2 = Rng::new(0x9E37_79B9);
     let nat = v.natural;
@@ -47,6 +127,8 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
     let mut kf_seg = 0usize;
     let ka = smooth_k(0.004, fs); // amplitudit ~4 ms
     let kp = smooth_k(0.040, fs); // F0 ~40 ms
+    let kpr = smooth_k(PROSODY_TAU, fs);
+    let mut sp = Smooth::new(&first.pro);
 
     let (mut r1, mut r2, mut r3, mut r4) = (Reso::default(), Reso::default(), Reso::default(), Reso::default());
     let mut fb = Bpf::default();
@@ -59,9 +141,10 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
     let pre = if v.whisper { WHISPER_PRE } else { PRE_EMPH };
 
     let (mut si, mut spos) = (0usize, 0usize);
-    for (n, out) in buf.iter_mut().enumerate() {
+    for n in 0..total {
         let s = seg.get(si);
         let nf = n as f32;
+        let sent = &sents[s.map_or(sents.len() - 1, |s| s.sentence)];
         let (mut t_av, mut t_asp, mut t_af, mut t_f0m) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         if let Some(s) = s {
             (t_av, t_asp, t_af, t_f0m) = (s.av, s.asp, s.af, s.f0mul);
@@ -78,17 +161,21 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
             sf2 += kf * (s.f2 - sf2);
             sf3 += kf * (s.f3 - sf3);
             sbw1 += ka * ((if s.nasal { 2.0 } else { 1.0 }) - sbw1);
+            sp.toward(&s.pro, kpr);
         }
+        let tension = sp.tension;
         if v.whisper {
             t_asp = if t_asp > 0.0 { t_asp } else { t_av * 0.8 };
             t_av = 0.0;
             if s.is_some_and(|s| is_stop(s.code)) {
-                t_af *= WHISPER_FRIC; // klusiilien purkaukset erottuvat vokaalien suhinasta
+                // klusiilien purkaukset erottuvat vokaalien suhinasta, jännittyneenä terävämmin
+                t_af *= WHISPER_FRIC * (1.0 + 0.5 * tension).max(0.2);
             }
         }
-        if v.tremolo > 0.0 {
+        let trem = (v.tremolo + sp.tremolo).min(1.0);
+        if trem > 0.0 {
             // vapina: hidas amplitudimodulaatio
-            let tr = 1.0 - v.tremolo * 0.5 * (1.0 + (2.0 * PI * 5.5 * nf / fs).sin());
+            let tr = 1.0 - trem * 0.5 * (1.0 + (2.0 * PI * 5.5 * nf / fs).sin());
             t_av *= tr;
             t_asp *= tr;
         }
@@ -96,31 +183,36 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
         sasp += ka * (t_asp - sasp);
         saf += ka * (t_af - saf);
 
-        // intonaatio: painotus + deklinaatio + lauseen loppu
-        let pos = nf / end_ref;
+        // intonaatio lauseittain: painotus + deklinaatio + lauseen loppu
+        let pos = (nf - sent.start) / (sent.end_ref - sent.start).max(1.0);
         let mut into = t_f0m + 0.10 - 0.20 * pos;
-        let tail = (nf - (lve - fs * 0.3)) / (fs * 0.3);
+        let tail = (nf - (sent.voiced_end - fs * 0.3)) / (fs * 0.3);
         if tail > 0.0 && tail <= 1.2 {
-            into += if question { 0.45 * tail } else { -0.12 * tail };
+            into += if sent.question { 0.45 * tail } else { -0.12 * tail };
         }
-        let mut f0t = v.f0 * (1.0 + v.range * into);
+        let mut f0t = v.f0 * (1.0 + v.range * sp.range * into);
 
         // luonnollisuus: hidas F0-vaeltelu ja lauseen lopun narina
         let tsec = nf / fs;
         f0t *= 1.0 + nat * 0.015 * ((2.0 * PI * 0.7 * tsec).sin() + 0.6 * (2.0 * PI * 1.9 * tsec + 1.0).sin());
         let mut cw = 0.0f32; // narinan voimakkuus 0..1
-        if !question {
-            let cr = (nf - (lve - fs * 0.18)) / (fs * 0.18);
+        if !sent.question {
+            let cr = (nf - (sent.voiced_end - fs * 0.18)) / (fs * 0.18);
             if cr > 0.0 {
                 cw = nat * cr.min(1.0);
             }
         }
         f0t *= 1.0 - 0.35 * cw;
+        f0t *= (sp.pitch_st / 12.0).exp2();
         sf0 += kp * (f0t - sf0);
 
         // resonaattorikertoimet harvemmin
         if n % 16 == 0 {
-            let (fsc, bw) = (v.fscale, v.bwmul);
+            let mut fsc = v.fscale;
+            if v.whisper {
+                fsc *= (sp.pitch_st * WHISPER_PITCH_FORMANT / 12.0).exp2();
+            }
+            let bw = v.bwmul * (1.0 - 0.15 * tension);
             r1.set(sf1 * fsc + wf1, 70.0 * bw * sbw1 * wbw, fs);
             r2.set(sf2 * fsc, 100.0 * bw, fs);
             r3.set(sf3 * fsc, 150.0 * bw, fs);
@@ -135,21 +227,25 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
         phase += sf0 * period_jit / fs;
         if phase >= 1.0 {
             phase -= 1.0;
-            period_jit = 1.0 + (v.jitter + 0.15 * cw) * rng.next();
+            period_jit = 1.0 + (v.jitter + sp.jitter + 0.15 * cw) * rng.next();
             shim = 1.0 + (0.04 * nat + 0.35 * cw) * rng2.next(); // shimmer
         }
-        let x = phase / v.oq;
+        // jännittynyt: lyhyempi avoin vaihe ja vähemmän pehmennystä
+        let oq = (v.oq * (1.0 - 0.2 * tension)).clamp(0.1, 0.95);
+        let tilt = (v.tilt - 0.25 * tension).clamp(0.0, 0.95);
+        let x = phase / oq;
         let (gk, gr) = if x < 1.0 {
             (2.0 * x - 3.0 * x * x, rosenberg_d(x)) // KLGLOTT88, Rosenberg/LF-tyyppinen
         } else {
             (0.0, 0.0)
         };
         let g = (1.0 - nat) * gk + nat * gr;
-        tiltst = (1.0 - v.tilt) * g + v.tilt * tiltst;
+        tiltst = (1.0 - tilt) * g + tilt * tiltst;
         let nz = rng.next();
         let open = if x < 1.0 { 1.0 } else { 0.3 };
         // hengittävyys kasvaa lauseen lopussa
-        let br = v.breath * (1.0 + nat * if tail > 0.0 { 0.8 * tail.min(1.0) } else { 0.0 });
+        let breath = (v.breath + sp.breath).clamp(0.0, 1.0);
+        let br = breath * (1.0 + nat * if tail > 0.0 { 0.8 * tail.min(1.0) } else { 0.0 });
         let anz = if v.whisper {
             wlp += 0.45 * (nz - wlp); // pehmeämpi suhina
             wlp * 1.6
@@ -159,7 +255,8 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
         let src = sav * shim * (tiltst + br * nz * open) + sasp * ASP_GAIN * anz;
 
         let mut y = r4.run(r3.run(r2.run(r1.run(src))));
-        let e = y + pre * (y - pre_y1); // kirkastus
+        let pe = pre * (1.0 + 0.5 * tension).max(0.0);
+        let e = y + pe * (y - pre_y1); // kirkastus
         pre_y1 = y;
         y = e;
 
@@ -169,7 +266,8 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
         let d = y - dc_x + 0.995 * dc_y;
         dc_x = y;
         dc_y = d;
-        *out = d;
+        buf[n] = d;
+        gain[n] = 10f32.powf(sp.gain_db / 20.0);
 
         if let Some(s) = s {
             spos += 1;
@@ -180,11 +278,11 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32, question: bool) -> Vec<f32> {
         }
     }
 
-    // normalisointi
+    // huippunormalisointi (lopullinen taso asetetaan äänekkyyden mukaan)
     let peak = buf.iter().fold(1e-9f32, |m, x| m.max(x.abs()));
-    let gain = PEAK / peak;
+    let k = PEAK / peak;
     for x in &mut buf {
-        *x *= gain;
+        *x *= k;
     }
-    buf
+    Output { samples: buf, gain }
 }

@@ -11,10 +11,30 @@ cargo build --release
 ./target/release/puhu -v kuiskaava_luuranko "Kuka siellä?"
 ./target/release/puhu -v luuranko -w luuranko.wav "Kuka siellä?"
 ./target/release/puhu -l                                  # äänet
+./target/release/puhu -v luurankovahti \
+  "Minä olen tämän luurankoluolan vartija. [emotion: anger]Älä tule lähemmäksi!!!"
+./target/release/puhu -v kertoja -e "suru 0.7" "Luola oli tyhjä."
 ```
 
-Valinnat: `-v ääni`, `-n luonnollisuus` (0..1, ohittaa äänen oletuksen), `-w tiedosto.wav`,
-`-r näytetaajuus` (8000..192000, oletus 16000), `-l` äänilista.
+Valinnat: `-v ääni`, `-e "tunne [voimakkuus 0..1]"` (koko tekstin tunne), `-n luonnollisuus`
+(0..1, ohittaa äänen oletuksen), `-w tiedosto.wav`, `-r näytetaajuus` (8000..192000, oletus 16000),
+`-l` äänilista, `--emotions` tunnelista.
+
+## Tunteet
+
+Tekstissä voi olla tunnetageja: `[emotion: anger]`, `[emotion: anger 0.6]` (voimakkuus),
+`[emotion: neutral]` tai `[/emotion]` palauttaa neutraaliin. Suomeksi `[tunne: viha]`.
+Tagi on voimassa seuraavaan tunnetagiin asti. Tunteet: `neutral`, `anger`/`viha`,
+`fear`/`pelko`, `sadness`/`suru`, `joy`/`ilo`.
+
+Tunnetaulukko (`src/emotion.rs`) on kokeellinen ja kuuluu `puhu`-komentoon, ei kirjastoon:
+kirjasto ei tiedä tunteista mitään. Varsinainen tunnekirjasto tulee ylemmälle tasolle
+(moottoriin), joka kääntää tunteen kirjaston prosodiasäätimiksi (`Prosody`).
+
+Kuiskaavissa äänissä ei ole perussäveltä, joten niissä tunne kuuluu tempona, voimakkuutena,
+jännittyneisyytenä (kirkkaus, purkausten terävyys), painoina, taukoina ja vapinana;
+sävelsiirto näkyy pienenä formanttisiirtona. Huutomerkki korostaa lauseen painotavuja.
+Mitat: `cargo run --release --example emotions`.
 
 ## API
 
@@ -22,10 +42,22 @@ Valinnat: `-v ääni`, `-n luonnollisuus` (0..1, ohittaa äänen oletuksen), `-w
 let v = kuiskaaja::Voice::by_name("kuiskaava_luuranko").unwrap();
 let s16: Vec<i16> = kuiskaaja::say("Kuka siellä?", &v, 16000);
 let f32s: Vec<f32> = kuiskaaja::render("Kuka siellä?", &v, 48000);
+
+// prosodia tekstin osille (ylempi taso päättää arvot)
+use kuiskaaja::{Prosody, Span};
+let tense = Prosody { rate: 1.15, gain_db: 4.0, tension: 0.8, accent: 0.8, ..Prosody::NEUTRAL };
+let x = kuiskaaja::render_spans(
+    &[Span::neutral("Minä olen vartija. "), Span::new("Älä tule lähemmäksi!", tense)], &v, 16000);
 ```
 
+`Prosody`-säätimet ovat suhteellisia äänen omiin arvoihin: `pitch_st` (puolisävelet), `range`,
+`rate`, `gain_db`, `tension` (−1 veltto .. +1 jännittynyt), `breath`, `tremolo`, `jitter`,
+`pause_mul` ja `accent` (painotavujen korostus). Spanista toiseen siirrytään pehmeästi (~60 ms).
+Hakasulkeissa oleva teksti ohitetaan aina, joten tagit eivät koskaan päädy puheeksi.
+
 Kaikki äänet normalisoidaan samaan äänekkyyteen, −18 LUFS (ITU-R BS.1770,
-`TARGET_LUFS`), joten kuiskaus kuuluu yhtä kovaa kuin soinnillinen ääni. Harvat
+`TARGET_LUFS`), joten kuiskaus kuuluu yhtä kovaa kuin soinnillinen ääni. `gain_db`
+lisätään normalisoinnin jälkeen, joten vihainen repliikki on oikeasti kovempi. Harvat
 ylisuuret huiput rajoitetaan pehmeästi enintään 0,98:aan (`LIMIT_CEILING`).
 `loudness_lufs()` ja `normalize()` ovat myös julkisia, esim. moottorin mikseriä varten.
 Tasot näkee komennolla `cargo run --release --example levels ["teksti"]`.
@@ -37,6 +69,7 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 | Tiedosto | Sisältö |
 |---|---|
 | `src/voice.rs` | äänet (`VOICES`) |
+| `src/prosody.rs` | prosodiasäätimet (`Prosody`, `Span`) |
 | `src/phonemes.rs` | foneemitaulukko (formantit, voimakkuudet, kestot) |
 | `src/numbers.rs` | luvut sanoiksi |
 | `src/text.rs` | teksti → tokenit, tavut, puolipitkä vokaali, fraasin loppu |
@@ -46,6 +79,9 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 | `src/loudness.rs` | äänekkyysmittari (LUFS), tasonormalisointi, pehmeä rajoitin |
 | `src/wav.rs` | WAV-kirjoitus |
 | `src/main.rs` | `puhu`-komento |
+| `src/emotion.rs` | kokeellinen tunnetaulukko ja tagien jäsennys (`puhu`-komennon osa) |
 
-Synteesi on porttaushetkellä bitilleen sama kuin C-versiossa (`-ffp-contract=off`);
-tasonormalisointi on Rust-version lisäys. Yhteensopivuutta C:n kanssa ei vaadita.
+Yksittäinen neutraali lause on synteesiltään bitilleen sama kuin C-versiossa
+(`-ffp-contract=off`). Rust-version lisäykset: tasonormalisointi, prosodia ja tunteet,
+lausekohtainen intonaatio (C:ssä koko tekstillä oli yksi sävelkaari) ja huutomerkin korostus.
+Yhteensopivuutta C:n kanssa ei vaadita.

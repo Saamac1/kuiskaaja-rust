@@ -1,8 +1,12 @@
 //! Tokenit -> segmentit: kestot, painotus, klusiilien sulkeuma + purkaus, koartikulaatio.
 
 use crate::phonemes::{self as ph, is_front, is_pause, is_vowel, Phoneme, NG};
+use crate::prosody::Prosody;
 use crate::text::{analyse, Tok};
 use crate::voice::Voice;
+
+/// Huutomerkkiin päättyvän lauseen painotavujen lisäkorostus.
+const EXCL_ACCENT: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Seg {
@@ -28,6 +32,10 @@ pub struct Seg {
     pub stressed: bool,
     /// siirtymän aikavakio tähän segmenttiin, s
     pub tau: f32,
+    /// lauseen numero
+    pub sentence: usize,
+    /// spanin prosodia (huutomerkin korostus mukaan lukien)
+    pub pro: Prosody,
 }
 
 /// Äänneluokan siirtymäaika (s): kuinka nopeasti formantit liikkuvat.
@@ -77,17 +85,26 @@ fn h_vowel(t: &[Tok], i: usize) -> &'static Phoneme {
         .expect("a on taulukossa")
 }
 
-pub fn build(t: &[Tok], v: &Voice, fs: f32) -> Vec<Seg> {
+/// `prosody[k]` on spanin `k` prosodia (tokenin `span`-kenttä viittaa siihen).
+pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
     let nt = t.len();
     let mut seg: Vec<Seg> = Vec::with_capacity(nt * 2);
     let (mut word_start, mut stress_open) = (true, false);
-    let ms = fs / 1000.0 / v.speed;
     let nat = v.natural;
-    let (info, nwords) = analyse(t);
-    let word_frac = |w: usize| if nwords > 1 { w as f32 / (nwords - 1) as f32 } else { 0.0 };
+    let info = analyse(t);
+    // sanakohtainen sävelhuippu madaltuu lauseen edetessä
+    let word_frac = |i: usize| {
+        let n = info[i].sent_words;
+        if n > 1 { info[i].word as f32 / (n - 1) as f32 } else { 0.0 }
+    };
 
     for i in 0..nt {
         let Some(p) = ph::find(t[i].code) else { continue };
+        let mut pro = prosody[t[i].span];
+        if info[i].exclaim {
+            pro.accent += EXCL_ACCENT;
+        }
+        let ms = fs / 1000.0 / (v.speed * pro.rate);
         let mut s = Seg {
             f1: p.f1,
             f2: p.f2,
@@ -102,11 +119,13 @@ pub fn build(t: &[Tok], v: &Voice, fs: f32) -> Vec<Seg> {
             vowel: p.has(ph::VOWEL),
             code: t[i].code,
             long: t[i].long,
+            sentence: info[i].sentence,
+            pro,
             ..Default::default()
         };
 
         if p.has(ph::PAUSE) {
-            s.len = samples(p.dur, ms);
+            s.len = samples(p.dur * pro.pause_mul, ms);
             if v.whisper && s.code == ph::SP {
                 s.len *= 2; // kuiskaus: selvemmät sanarajat
             }
@@ -129,15 +148,20 @@ pub fn build(t: &[Tok], v: &Voice, fs: f32) -> Vec<Seg> {
                 stress_open = true;
                 word_start = false;
             }
-            let wf = word_frac(info[i].word);
+            let wf = word_frac(i);
+            // korostus: suurempi sävelhuippu, pidempi ja voimakkaampi painotavu
+            let acc_f0 = (1.0 + pro.accent).max(0.0);
             if stress_open {
-                // sanakohtainen sävelhuippu, madaltuu lauseen edetessä
-                s.f0mul = (1.0 - nat) * 0.15 + nat * (0.22 - 0.12 * wf);
+                s.f0mul = ((1.0 - nat) * 0.15 + nat * (0.22 - 0.12 * wf)) * acc_f0;
                 s.stressed = true;
                 dm *= 1.0 + nat * 0.10;
+                dm *= 1.0 + 0.15 * pro.accent;
+                let acc_amp = (1.0 + 0.25 * pro.accent).max(0.3);
+                s.av *= acc_amp;
+                s.asp *= acc_amp;
             } else if info[i].syl == 1 {
                 // huipun jälkeinen lasku jatkuu toiselle tavulle
-                s.f0mul = nat * 0.30 * (0.22 - 0.12 * wf);
+                s.f0mul = nat * 0.30 * (0.22 - 0.12 * wf) * acc_f0;
             }
             if info[i].halflong {
                 dm *= 1.0 + nat * 0.40;

@@ -105,10 +105,16 @@ fn soft_limit(x: f32) -> f32 {
 
 /// Skaalaa signaalin kohdeäänekkyyteen ja rajoittaa huiput. Hiljainen signaali palautetaan sellaisenaan.
 pub fn normalize(x: &mut [f32], sample_rate: u32, target_lufs: f32) {
+    normalize_with_gain(x, &[], sample_rate, target_lufs);
+}
+
+/// Kuten [`normalize`], mutta äänekkyys mitataan ilman `gain`-kertoimia ja ne kerrotaan
+/// mukaan vasta sen jälkeen, joten esim. vihaisen kohdan +4 dB säilyy. Tyhjä `gain` = 1.
+pub(crate) fn normalize_with_gain(x: &mut [f32], gain: &[f32], sample_rate: u32, target_lufs: f32) {
     let Some(l) = loudness_lufs(x, sample_rate) else { return };
-    let gain = 10f32.powf((target_lufs - l) / 20.0);
-    for v in x.iter_mut() {
-        *v = soft_limit(*v * gain);
+    let g = 10f32.powf((target_lufs - l) / 20.0);
+    for (i, v) in x.iter_mut().enumerate() {
+        *v = soft_limit(*v * g * gain.get(i).copied().unwrap_or(1.0));
     }
 }
 

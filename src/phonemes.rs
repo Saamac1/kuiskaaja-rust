@@ -28,6 +28,8 @@ pub const COM: u8 = b',';
 pub const END: u8 = b'.';
 /// kysymys
 pub const Q: u8 = b'?';
+/// huudahdus
+pub const EXCL: u8 = b'!';
 
 pub const LONG_MUL_VOWEL: f32 = 1.9;
 pub const LONG_MUL_CONS: f32 = 1.8;
@@ -105,6 +107,7 @@ pub const PHONEMES: &[Phoneme] = &[
     p(COM,   PAUSE,    0.0,    0.0,    0.0, 0.0,  0.0,  0.0,   0.0,    0.0,   160.0,  0.0),
     p(END,   PAUSE,    0.0,    0.0,    0.0, 0.0,  0.0,  0.0,   0.0,    0.0,   300.0,  0.0),
     p(Q,     PAUSE,    0.0,    0.0,    0.0, 0.0,  0.0,  0.0,   0.0,    0.0,   300.0,  0.0),
+    p(EXCL,  PAUSE,    0.0,    0.0,    0.0, 0.0,  0.0,  0.0,   0.0,    0.0,   300.0,  0.0),
 ];
 
 pub fn find(code: u8) -> Option<&'static Phoneme> {
@@ -116,7 +119,12 @@ pub fn is_vowel(code: u8) -> bool {
 }
 
 pub fn is_pause(code: u8) -> bool {
-    matches!(code, SP | COM | END | Q)
+    matches!(code, SP | COM | END | Q | EXCL)
+}
+
+/// Lauseen päättävä tauko.
+pub fn is_sentence_end(code: u8) -> bool {
+    matches!(code, END | Q | EXCL)
 }
 
 pub fn is_front(code: u8) -> bool {

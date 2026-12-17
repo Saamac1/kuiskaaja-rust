@@ -1,56 +1,86 @@
-//! Teksti -> foneemikoodit -> tokenit, sekä tavu- ja sanatiedot.
+//! Teksti -> foneemikoodit -> tokenit, sekä tavu-, sana- ja lausetiedot.
 
-use crate::phonemes::{self as ph, is_pause, is_vowel, AE, COM, END, NG, OE, Q, SP};
+use crate::phonemes::{
+    self as ph, is_pause, is_sentence_end, is_vowel, AE, COM, END, EXCL, NG, OE, Q, SP,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tok {
     pub code: u8,
     pub long: bool,
+    /// minkä spanin tekstistä token tuli
+    pub span: usize,
 }
 
-/// Muuntaa tekstin raakakoodeiksi. Numerot pitää laajentaa ennen tätä.
-pub fn to_raw(s: &str) -> Vec<u8> {
-    let mut b: Vec<u8> = Vec::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            'ä' | 'Ä' => b.push(AE),
-            'ö' | 'Ö' => b.push(OE),
-            'å' | 'Å' => b.push(b'o'),
-            'ü' | 'Ü' => b.push(b'y'),
-            _ if ch.is_ascii() => match ch.to_ascii_lowercase() as u8 {
-                b'c' | b'q' => b.push(b'k'),
-                b'w' => b.push(b'v'),
-                b'x' => b.extend_from_slice(b"ks"),
-                b'z' => b.extend_from_slice(b"ts"),
-                b'.' | b'!' => b.push(END),
-                b',' | b';' | b':' | b'-' => b.push(COM),
-                b'?' => b.push(Q),
-                b' ' | b'\t' | b'\n' | b'\r' => {
-                    if b.last().is_some_and(|&c| !is_pause(c)) {
-                        b.push(SP);
+/// Raakakoodit ja kunkin koodin span.
+#[derive(Debug, Default)]
+pub struct Raw {
+    pub codes: Vec<u8>,
+    pub span: Vec<usize>,
+}
+
+impl Raw {
+    fn push(&mut self, c: u8, span: usize) {
+        self.codes.push(c);
+        self.span.push(span);
+    }
+
+    /// Lisää tekstin raakakoodeiksi. Numerot pitää laajentaa ennen tätä.
+    /// Hakasulkeissa oleva teksti ohitetaan (varattu merkinnöille, esim. `[emotion: anger]`).
+    pub fn append(&mut self, s: &str, span: usize) {
+        let mut in_tag = false;
+        for ch in s.chars() {
+            match ch {
+                '[' => in_tag = true,
+                ']' if in_tag => in_tag = false,
+                _ if in_tag => {}
+                'ä' | 'Ä' => self.push(AE, span),
+                'ö' | 'Ö' => self.push(OE, span),
+                'å' | 'Å' => self.push(b'o', span),
+                'ü' | 'Ü' => self.push(b'y', span),
+                _ if ch.is_ascii() => match ch.to_ascii_lowercase() as u8 {
+                    b'c' | b'q' => self.push(b'k', span),
+                    b'w' => self.push(b'v', span),
+                    b'x' => {
+                        self.push(b'k', span);
+                        self.push(b's', span);
                     }
-                }
-                c => {
-                    if ph::find(c).is_some() && !is_pause(c) {
-                        b.push(c);
+                    b'z' => {
+                        self.push(b't', span);
+                        self.push(b's', span);
                     }
-                }
-            },
-            _ => {}
+                    b'.' => self.push(END, span),
+                    b'!' => self.push(EXCL, span),
+                    b',' | b';' | b':' | b'-' => self.push(COM, span),
+                    b'?' => self.push(Q, span),
+                    b' ' | b'\t' | b'\n' | b'\r' => {
+                        if self.codes.last().is_some_and(|&c| !is_pause(c)) {
+                            self.push(SP, span);
+                        }
+                    }
+                    c => {
+                        if ph::find(c).is_some() && !is_pause(c) {
+                            self.push(c, span);
+                        }
+                    }
+                },
+                _ => {}
+            }
         }
     }
-    b
 }
 
 /// ng -> ŋŋ, nk -> ŋk, tuplakirjaimet -> pitkä äänne, päällekkäiset tauot yhdeksi.
-pub fn to_toks(raw: &[u8]) -> Vec<Tok> {
-    let mut t: Vec<Tok> = Vec::with_capacity(raw.len());
+pub fn to_toks(raw: &Raw) -> Vec<Tok> {
+    let r = &raw.codes;
+    let mut t: Vec<Tok> = Vec::with_capacity(r.len());
     let mut i = 0;
-    while i < raw.len() {
-        let mut c = raw[i];
-        let next = raw.get(i + 1).copied();
+    while i < r.len() {
+        let mut c = r[i];
+        let span = raw.span[i];
+        let next = r.get(i + 1).copied();
         if c == b'n' && next == Some(b'g') {
-            t.push(Tok { code: NG, long: true });
+            t.push(Tok { code: NG, long: true, span });
             i += 2;
             continue;
         }
@@ -58,61 +88,60 @@ pub fn to_toks(raw: &[u8]) -> Vec<Tok> {
             c = NG;
         }
         if !is_pause(c) && next == Some(c) {
-            t.push(Tok { code: c, long: true });
+            t.push(Tok { code: c, long: true, span });
             i += 2;
             continue;
         }
-        // päällekkäiset tauot: pidä pisin
+        // päällekkäiset tauot: pidä pisin (lauseen loppu voittaa tauon ja välin)
         if is_pause(c) {
             if let Some(last) = t.last_mut().filter(|l| is_pause(l.code)) {
-                if c != SP {
+                if c != SP && !(c == COM && is_sentence_end(last.code)) {
                     last.code = c;
                 }
                 i += 1;
                 continue;
             }
         }
-        t.push(Tok { code: c, long: false });
+        t.push(Tok { code: c, long: false, span });
         i += 1;
     }
     t
 }
 
-/// Päättyykö lause kysymysmerkkiin (lopun taukoja lukuun ottamatta).
-pub fn is_question(t: &[Tok]) -> bool {
-    for tok in t.iter().rev() {
-        if tok.code == Q {
-            return true;
-        }
-        if !is_pause(tok.code) {
-            return false;
-        }
-    }
-    false
-}
-
-/// Tokenin sana, tavun numero sanassa, puolipitkä vokaali ja fraasin viimeinen tavu.
+/// Tokenin sana lauseessa, lauseen sanamäärä, tavun numero sanassa, puolipitkä vokaali,
+/// fraasin viimeinen tavu ja lause.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TokInfo {
+    /// sanan numero lauseen sisällä
     pub word: usize,
+    /// lauseen sanamäärä (taukojen määrä lauseessa + 1)
+    pub sent_words: usize,
     pub syl: usize,
     pub halflong: bool,
     pub phrase_final: bool,
+    /// lauseen numero
+    pub sentence: usize,
+    /// lause päättyy huutomerkkiin
+    pub exclaim: bool,
 }
 
-/// Palauttaa tokenikohtaiset tiedot ja sanojen määrän.
-pub fn analyse(t: &[Tok]) -> (Vec<TokInfo>, usize) {
+pub fn analyse(t: &[Tok]) -> Vec<TokInfo> {
     let nt = t.len();
     let mut info = vec![TokInfo::default(); nt];
     let (mut word, mut syl, mut prev_vowel) = (0usize, None::<usize>, false);
+    let mut sentence = 0usize;
     for i in 0..nt {
         let c = t[i].code;
-        info[i] = TokInfo { word, syl: syl.unwrap_or(0), ..Default::default() };
+        info[i] = TokInfo { word, syl: syl.unwrap_or(0), sentence, ..Default::default() };
         if is_pause(c) {
             word += 1;
             syl = None;
             prev_vowel = false;
             info[i].word = word;
+            if is_sentence_end(c) {
+                sentence += 1;
+                word = 0;
+            }
             continue;
         }
         if is_vowel(c) {
@@ -125,7 +154,22 @@ pub fn analyse(t: &[Tok]) -> (Vec<TokInfo>, usize) {
             prev_vowel = false;
         }
     }
-    let nwords = word + 1;
+
+    // lausekohtaiset tiedot: sanamäärä ja huutomerkki
+    let mut start = 0;
+    while start < nt {
+        let s = info[start].sentence;
+        let end = (start..nt).find(|&j| info[j].sentence != s).unwrap_or(nt);
+        let last = t[end - 1].code;
+        // Viimeisen tokenin sananumero = lauseen taukojen määrä (päättävä tauko mukaan lukien),
+        // sanamäärä on siitä yksi enemmän, kuten C-versiossa koko tekstille.
+        let sent_words = info[end - 1].word + 1;
+        for x in &mut info[start..end] {
+            x.sent_words = sent_words;
+            x.exclaim = last == EXCL;
+        }
+        start = end;
+    }
 
     // puolipitkä vokaali: kevyen (CV) ensitavun jälkeen toisen tavun lyhyt vokaali pitenee
     for i in 0..nt {
@@ -154,7 +198,7 @@ pub fn analyse(t: &[Tok]) -> (Vec<TokInfo>, usize) {
     let mut done = false;
     for i in (0..nt).rev() {
         let c = t[i].code;
-        if c == COM || c == END || c == Q {
+        if c == COM || is_sentence_end(c) {
             done = false;
             continue;
         }
@@ -168,15 +212,21 @@ pub fn analyse(t: &[Tok]) -> (Vec<TokInfo>, usize) {
             }
         }
     }
-    (info, nwords)
+    info
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn toks(s: &str) -> Vec<Tok> {
+        let mut r = Raw::default();
+        r.append(s, 0);
+        to_toks(&r)
+    }
+
     fn codes(s: &str) -> String {
-        to_toks(&to_raw(s))
+        toks(s)
             .iter()
             .map(|t| {
                 let c = t.code as char;
@@ -206,20 +256,47 @@ mod tests {
 
     #[test]
     fn pauses_merge() {
-        assert_eq!(codes("  Hei , sinä!  "), "hei,sinA.");
+        assert_eq!(codes("  Hei , sinä.  "), "hei,sinA.");
         assert_eq!(codes("Mitä?"), "mitA?");
-        assert!(is_question(&to_toks(&to_raw("Kuka siellä?  "))));
-        assert!(!is_question(&to_toks(&to_raw("Kuka? Ei kukaan."))));
+        assert_eq!(codes("Älä!!!"), "AlA!");
+        assert_eq!(codes("Ei. , no"), "ei.no");
+    }
+
+    #[test]
+    fn tags_are_not_spoken() {
+        assert_eq!(codes("Hei [emotion: anger]sinä"), "hei sinA");
+        assert_eq!(codes("a[b]a"), "aa"); // tagi ei ole sanaraja
+        assert_eq!(codes("auki [kesken"), "auki ");
+        assert_eq!(codes("loppu]"), "loppu");
+    }
+
+    #[test]
+    fn spans_are_tracked() {
+        let mut r = Raw::default();
+        r.append("ka ", 0);
+        r.append("la", 1);
+        let t = to_toks(&r);
+        assert_eq!(t.iter().map(|t| t.span).collect::<Vec<_>>(), [0, 0, 0, 1, 1]);
     }
 
     #[test]
     fn halflong_and_final() {
         // ka-la: kevyt ensitavu -> toisen tavun a puolipitkä; viimeinen a fraasin lopussa
-        let t = to_toks(&to_raw("kala"));
-        let (info, nwords) = analyse(&t);
-        assert_eq!(nwords, 1);
+        let info = analyse(&toks("kala"));
+        assert_eq!(info[0].sent_words, 1);
         assert!(info[3].halflong);
         assert!(info[3].phrase_final);
         assert!(!info[1].phrase_final);
+    }
+
+    #[test]
+    fn sentences() {
+        // "ei. no on!" -> lause 0: ei. (sanat 2, kuten C:ssä: päättävä tauko kasvattaa laskuria)
+        let t = toks("ei. no on!");
+        let info = analyse(&t);
+        let s: Vec<_> = info.iter().map(|i| (i.sentence, i.word, i.sent_words, i.exclaim)).collect();
+        assert_eq!(s[0], (0, 0, 2, false)); // e
+        assert_eq!(s[3], (1, 0, 3, true)); // n
+        assert_eq!(s[6], (1, 1, 3, true)); // o (on)
     }
 }
