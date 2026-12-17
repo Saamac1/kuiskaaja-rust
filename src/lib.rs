@@ -18,6 +18,7 @@
 //! ```
 
 mod dsp;
+mod loudness;
 mod numbers;
 mod phonemes;
 mod segs;
@@ -26,6 +27,7 @@ mod text;
 mod voice;
 pub mod wav;
 
+pub use loudness::{loudness_lufs, normalize, LIMIT_CEILING};
 pub use numbers::expand_numbers;
 pub use voice::{Voice, VOICES};
 
@@ -33,7 +35,12 @@ pub use voice::{Voice, VOICES};
 pub const MIN_SAMPLE_RATE: u32 = 8000;
 pub const MAX_SAMPLE_RATE: u32 = 192_000;
 
-/// Renderöi tekstin liukulukunäytteiksi (mono, huippu normalisoitu 0,85:een).
+/// Äänekkyys, johon [`render`] ja [`say`] normalisoivat kaikki äänet (LUFS, ITU-R BS.1770).
+/// Huiput rajoitetaan pehmeästi enintään [`LIMIT_CEILING`]:iin.
+pub const TARGET_LUFS: f32 = -18.0;
+
+/// Renderöi tekstin liukulukunäytteiksi (mono). Kaikki äänet normalisoidaan samaan
+/// äänekkyyteen [`TARGET_LUFS`], joten kuiskaus kuuluu yhtä kovaa kuin soinnillinen ääni.
 ///
 /// Luvut (0–999 999 999) luetaan suomeksi; muut kuin kirjaimet ja välimerkit ohitetaan.
 /// Tyhjä tai pelkistä ohitettavista merkeistä koostuva teksti palauttaa tyhjän vektorin.
@@ -50,7 +57,9 @@ pub fn render(text: &str, voice: &Voice, sample_rate: u32) -> Vec<f32> {
     let toks = text::to_toks(&raw);
     let segs = segs::build(&toks, voice, sample_rate as f32);
     let question = text::is_question(&toks);
-    synth::synthesize(&segs, voice, sample_rate as f32, question)
+    let mut x = synth::synthesize(&segs, voice, sample_rate as f32, question);
+    normalize(&mut x, sample_rate, TARGET_LUFS);
+    x
 }
 
 /// Renderöi tekstin 16-bittisiksi mononäytteiksi. Ks. [`render`].

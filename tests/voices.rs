@@ -1,6 +1,6 @@
 //! Jokainen esiasetusääni renderöidään ja tuloksesta tarkistetaan perusominaisuudet.
 
-use kuiskaaja::{render, say, Voice, VOICES};
+use kuiskaaja::{loudness_lufs, render, say, Voice, LIMIT_CEILING, TARGET_LUFS, VOICES};
 
 const FS: u32 = 16000;
 const TEXT: &str = "Kuka siellä? Huoneessa on 150 luurankoa, ja kengät hukassa.";
@@ -40,9 +40,21 @@ fn every_voice_renders_sound() {
         let secs = x.len() as f32 / FS as f32;
         assert!(x.iter().all(|s| s.is_finite()), "{}: ei-äärellisiä näytteitä", v.name);
         let peak = x.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        assert!((peak - 0.85).abs() < 1e-3, "{}: huippu {peak}", v.name);
+        assert!(peak <= LIMIT_CEILING, "{}: huippu {peak}", v.name);
         assert!(rms(&x) > 0.03, "{}: liian hiljainen, rms {}", v.name, rms(&x));
         assert!((2.0..12.0).contains(&secs), "{}: kesto {secs} s", v.name);
+    }
+}
+
+#[test]
+fn every_voice_is_equally_loud() {
+    for fs in [16000, 48000] {
+        for v in VOICES {
+            for text in [TEXT, "Tervetuloa luolaan.", "Hei!"] {
+                let l = loudness_lufs(&render(text, v, fs), fs).unwrap();
+                assert!((l - TARGET_LUFS).abs() < 0.1, "{} @ {fs} '{text}': {l:.2} LUFS", v.name);
+            }
+        }
     }
 }
 

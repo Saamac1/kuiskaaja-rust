@@ -21,8 +21,14 @@ Valinnat: `-v ääni`, `-n luonnollisuus` (0..1, ohittaa äänen oletuksen), `-w
 ```rust
 let v = kuiskaaja::Voice::by_name("kuiskaava_luuranko").unwrap();
 let s16: Vec<i16> = kuiskaaja::say("Kuka siellä?", &v, 16000);
-let f32s: Vec<f32> = kuiskaaja::render("Kuka siellä?", &v, 48000); // huippu 0,85
+let f32s: Vec<f32> = kuiskaaja::render("Kuka siellä?", &v, 48000);
 ```
+
+Kaikki äänet normalisoidaan samaan äänekkyyteen, −18 LUFS (ITU-R BS.1770,
+`TARGET_LUFS`), joten kuiskaus kuuluu yhtä kovaa kuin soinnillinen ääni. Harvat
+ylisuuret huiput rajoitetaan pehmeästi enintään 0,98:aan (`LIMIT_CEILING`).
+`loudness_lufs()` ja `normalize()` ovat myös julkisia, esim. moottorin mikseriä varten.
+Tasot näkee komennolla `cargo run --release --example levels ["teksti"]`.
 
 Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 
@@ -37,8 +43,9 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 | `src/segs.rs` | segmentit, kestot, painotus, koartikulaatio (`class_tau`, `class_coart`) |
 | `src/dsp.rs` | resonaattori, kaistanpäästö, kohina, Rosenberg-pulssi |
 | `src/synth.rs` | näytteittäinen synteesi |
+| `src/loudness.rs` | äänekkyysmittari (LUFS), tasonormalisointi, pehmeä rajoitin |
 | `src/wav.rs` | WAV-kirjoitus |
 | `src/main.rs` | `puhu`-komento |
 
-Tulos on porttaushetkellä bitilleen sama kuin C-versiossa (`-ffp-contract=off`), mutta
-yhteensopivuutta ei vaadita jatkossa.
+Synteesi on porttaushetkellä bitilleen sama kuin C-versiossa (`-ffp-contract=off`);
+tasonormalisointi on Rust-version lisäys. Yhteensopivuutta C:n kanssa ei vaadita.
