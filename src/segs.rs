@@ -20,6 +20,9 @@ const DRAG_FINAL_LEN: f32 = 0.45;
 const DRAG_PHRASE_LEN: f32 = 0.50;
 const DRAG_FINAL_FALL: f32 = 0.06;
 const DRAG_GAP_MS: f32 = 60.0;
+/// Venytys: sävel laskee portaittain joka sanalla (puolisäveliä sanaa kohden, enintään).
+const DRAG_STEP_ST: f32 = 1.0;
+const DRAG_STEP_MAX_ST: f32 = 4.0;
 /// Hyppivä rytmi: painotavun sävelnousu ja kestomuutos.
 const BOUNCE_F0: f32 = 0.14;
 const BOUNCE_LEN: f32 = 0.15;
@@ -128,6 +131,8 @@ pub struct Seg {
     pub pro: Prosody,
     /// klusiilin purkaus (vaimenee nopeasti, ks. synth)
     pub burst: bool,
+    /// sävelsiirto puolisävelinä (venytyksen sanoittainen lasku), tasoitetaan synteesissä
+    pub st_off: f32,
 }
 
 /// Äänneluokan siirtymäaika (s): kuinka nopeasti formantit liikkuvat.
@@ -231,6 +236,10 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
             pro,
             ..Default::default()
         };
+        if pro.drag > 0.0 {
+            // jokainen sana alkaa edellistä matalammalta
+            s.st_off = -(DRAG_STEP_ST * pro.drag * info[i].word as f32).min(DRAG_STEP_MAX_ST);
+        }
 
         if p.has(ph::PAUSE) {
             s.len = samples(p.dur * pro.pause_mul, ms);

@@ -5,6 +5,7 @@
 //! cargo run --release --example tune -- report                      # nykyinen taulukko vs tavoitteet
 //! cargo run --release --example tune -- sweep tension -1 0 1         # yhden säätimen vaikutus
 //! cargo run --release --example tune -- tune [tunne]                # hae arvot, tulosta taulukko
+//! cargo run --release --example tune -- ablate sadness              # säädinten vaikutus yksitellen
 //! cargo run --release --example tune -- calibrate                   # äänikohtaiset tension_up/down
 //! ```
 //!
@@ -59,16 +60,19 @@ struct Target {
 
 #[rustfmt::skip]
 const TARGETS: &[Target] = &[
-    //                       kesto  tauot  LUFS  alpha  dynam  F0    F0-väli
-    // vihan tauot ja F0-väli jätetään auki (NaN): staccato tauottaa sanat ja laskee jokaisen
-    // sanan lopun sävelen tarkoituksella
+    // Tavoitteet on mitattu korvakuulolta hyväksytyistä tunteista (2026-12-18), jotta haku ei
+    // vedä niitä takaisin. NaN = ei tavoitetta: rytmisäätimet muuttavat piirrettä tarkoituksella
+    // (vihan staccato tauottaa sanat ja laskee sananloput, pelon hätäisyys kutistaa sanavälit).
+    // Surun kirkkaus on poikkeus: soinnillinen suru mittautuu henkäisykohinan takia kirkkaammaksi
+    // (+1,3 dB), joten tavoitteeksi jää kirjallisuuden mukainen tummuminen.
+    //                       artik. tauot  LUFS  alpha  dynam  F0    F0-väli
     Target { name: "anger",   d: [-0.12, f32::NAN, 5.0, 5.0,  1.5,  4.0,  f32::NAN],
              bounds: &[("breath", 0.0, 0.05), ("tension", 0.3, 1.0), ("accent", 0.2, 1.5)] },
-    Target { name: "fear",    d: [-0.22,  0.00,  1.0,  3.0,  0.0,  6.0,  0.30],
+    Target { name: "fear",    d: [-0.22, f32::NAN, 1.0, 3.0,  0.3,  6.0,  0.30],
              bounds: &[("tension", 0.0, 1.0)] },
-    Target { name: "sadness", d: [ 0.25,  0.45, -5.0, -4.0, -1.5, -2.0, -0.50],
+    Target { name: "sadness", d: [ 0.55,  1.90, -5.0, -3.5, -0.9, -5.0, -1.00],
              bounds: &[("accent", -1.0, 0.0), ("tension", -1.0, 0.0)] },
-    Target { name: "joy",     d: [-0.08, -0.10,  2.5,  2.0,  1.0,  4.0,  0.35],
+    Target { name: "joy",     d: [-0.08, -0.10,  3.0,  3.0,  0.5,  5.5,  0.75],
              bounds: &[("accent", 0.0, 1.5)] },
 ];
 
@@ -180,8 +184,8 @@ fn print_target(t: &Target, whisper: bool) {
 /// Säädettävät kentät: (nimi, getter/setter-indeksi, alaraja, yläraja, alkuaskel).
 const PARAMS: &[(&str, f32, f32, f32)] = &[
     ("pitch_st", -8.0, 10.0, 1.0),
-    ("range", 0.3, 2.5, 0.2),
-    ("rate", 0.6, 1.6, 0.08),
+    ("range", 0.2, 2.5, 0.2),
+    ("rate", 0.45, 1.6, 0.08),
     ("gain_db", -10.0, 8.0, 1.0),
     ("tension", -1.0, 1.0, 0.2),
     ("pause_mul", 0.3, 2.5, 0.2),
@@ -201,6 +205,12 @@ fn field<'a>(p: &'a mut Prosody, name: &str) -> &'a mut f32 {
         "breath" => &mut p.breath,
         "tremolo" => &mut p.tremolo,
         "jitter" => &mut p.jitter,
+        "staccato" => &mut p.staccato,
+        "hesitate" => &mut p.hesitate,
+        "drag" => &mut p.drag,
+        "bounce" => &mut p.bounce,
+        "smile" => &mut p.smile,
+        "laugh" => &mut p.laugh,
         _ => panic!("tuntematon kenttä {name}"),
     }
 }
@@ -402,6 +412,40 @@ fn main() {
                     *field(&mut p, &args[1]) = *v;
                     let ds = measure(cs, &p);
                     print!("  {v:<8}");
+                    for i in 0..7 {
+                        match stats(&ds, i) {
+                            Some((m, sd)) => print!(" {m:+6.2}±{sd:4.2}"),
+                            None => print!(" {:>11}", "–"),
+                        }
+                    }
+                    println!();
+                }
+            }
+        }
+        Some("ablate") if args.len() >= 2 => {
+            // mikä säädin aiheuttaa minkäkin muutoksen: kukin vuorollaan neutraaliksi
+            let e = emotion::EMOTIONS.iter().find(|e| e.name == args[1]).expect("tunne");
+            const ALL: [&str; 16] = [
+                "pitch_st", "range", "rate", "gain_db", "tension", "breath", "tremolo", "jitter",
+                "pause_mul", "accent", "staccato", "hesitate", "drag", "bounce", "smile", "laugh",
+            ];
+            for (cname, cs, whisper) in [("soinnilliset", cases(VOICED), false), ("kuiskaavat", cases(WHISPER), true)] {
+                println!("{cname}, {} (rivi = tämä säädin neutraaliksi):", e.name);
+                print_header();
+                let full = e.prosody(whisper);
+                let mut rows = vec![("kaikki".to_string(), full)];
+                for f in ALL {
+                    let mut p = full;
+                    let mut neutral = Prosody::NEUTRAL;
+                    let n = *field(&mut neutral, f);
+                    if *field(&mut p, f) != n {
+                        *field(&mut p, f) = n;
+                        rows.push((format!("-{f}"), p));
+                    }
+                }
+                for (name, p) in rows {
+                    let ds = measure(&cs, &p);
+                    print!("  {name:<8}");
                     for i in 0..7 {
                         match stats(&ds, i) {
                             Some((m, sd)) => print!(" {m:+6.2}±{sd:4.2}"),

@@ -23,6 +23,12 @@ const BURST_HOLD: f32 = 0.005;
 const BURST_TAU: f32 = 0.005;
 /// Prosodian vapinan sävelvärinän syvyys (osuus F0:sta) täydellä vapinalla.
 const TREMOLO_F0: f32 = 0.04;
+/// Henkäisykohinan alipäästön rajataajuus (Hz) jännittyneisyydellä 0 ja sen lasku oktaaveina
+/// täysin veltossa äänessä.
+const BREATH_LP_HZ: f32 = 6000.0;
+const BREATH_LP_OCT: f32 = 3.0;
+/// Alipäästetyn kohinan tasokorjauksen yläraja.
+const BREATH_LP_COMP: f32 = 2.5;
 /// Nauravan puheen sykkeen taajuus (Hz).
 const LAUGH_HZ: f32 = 4.5;
 /// Prosodian vaihdon tasoitus (s).
@@ -145,12 +151,13 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
     let kp = smooth_k(0.040, fs); // F0 ~40 ms
     let kpr = smooth_k(PROSODY_TAU, fs);
     let mut sp = Smooth::new(&first.pro);
+    let mut sst = first.st_off;
 
     let (mut r1, mut r2, mut r3, mut r4) = (Reso::default(), Reso::default(), Reso::default(), Reso::default());
     let mut fb = Bpf::default();
     let (mut phase, mut period_jit, mut tiltst) = (0.0f32, 1.0f32, 0.0f32);
     let (mut dc_x, mut dc_y, mut pre_y1) = (0.0f32, 0.0f32, 0.0f32);
-    let (mut shim, mut wlp) = (1.0f32, 0.0f32);
+    let (mut shim, mut wlp, mut blp, mut blp2) = (1.0f32, 0.0f32, 0.0f32, 0.0f32);
 
     // kuiskauksessa F1 nousee ja kaistat levenevät (avoin glottis)
     let (wf1, wbw) = if v.whisper { (100.0, 1.4) } else { (0.0, 1.0) };
@@ -184,6 +191,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
             sf3 += kf * (s.f3 - sf3);
             sbw1 += ka * ((if s.nasal { 2.0 } else { 1.0 }) - sbw1);
             sp.toward(&s.pro, kpr);
+            sst += kpr * (s.st_off - sst);
         }
         let tension = (sp.tension * if sp.tension >= 0.0 { v.tension_up } else { v.tension_down }).clamp(-1.5, 1.5);
         if v.whisper {
@@ -233,7 +241,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
             }
         }
         f0t *= 1.0 - 0.35 * cw;
-        f0t *= (sp.pitch_st / 12.0).exp2();
+        f0t *= ((sp.pitch_st + sst) / 12.0).exp2();
         // prosodian vapina värisyttää myös säveltä (pelko); äänen oma vapina vain voimakkuutta
         f0t *= 1.0 + TREMOLO_F0 * sp.tremolo * (2.0 * PI * 5.5 * nf / fs).sin();
         sf0 += kp * (f0t - sf0);
@@ -242,7 +250,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         if n % 16 == 0 {
             let mut fsc = v.fscale;
             if v.whisper {
-                fsc *= (sp.pitch_st * WHISPER_PITCH_FORMANT / 12.0).exp2();
+                fsc *= ((sp.pitch_st + sst) * WHISPER_PITCH_FORMANT / 12.0).exp2();
             }
             let bw = v.bwmul * (1.0 - 0.15 * tension);
             // hymy: huulten levitys nostaa formantteja (eniten F2)
@@ -286,6 +294,18 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         // hengittävyys kasvaa lauseen lopussa
         let breath = (v.breath + sp.breath).clamp(0.0, 1.0);
         let br = breath * (1.0 + nat * if tail > 0.0 { 0.8 * tail.min(1.0) } else { 0.0 });
+        // veltossa äänessä henkäisy on tummaa: kohina alipäästetään kahdella navalla (jyrkästi,
+        // koska veltossa lähteessä ei ole diskanttia peittämässä), muuten valkoista
+        let bnz = if tension < 0.0 {
+            let fc = BREATH_LP_HZ * (BREATH_LP_OCT * tension).exp2();
+            let k = 1.0 - (-2.0 * PI * fc / fs).exp();
+            blp += k * (nz - blp);
+            blp2 += k * (blp - blp2);
+            blp2 * ((2.0 - k) / k).sqrt().min(BREATH_LP_COMP)
+        } else {
+            (blp, blp2) = (nz, nz);
+            nz
+        };
         let anz = if v.whisper {
             // pehmeämpi suhina; jännittyneenä alipäästö aukeaa (kirkkaampi), veltosti sulkeutuu
             let k = (WHISPER_LP * (1.2 * tension).exp2()).clamp(0.15, 0.95);
@@ -294,7 +314,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         } else {
             nz
         };
-        let src = sav * shim * (tiltst + br * nz * open) + sasp * ASP_GAIN * anz;
+        let src = sav * shim * (tiltst + br * bnz * open) + sasp * ASP_GAIN * anz;
 
         let mut y = r4.run(r3.run(r2.run(r1.run(src))));
         let pe = pre * (1.0 + 0.8 * tension).max(0.0);

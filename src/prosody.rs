@@ -37,8 +37,8 @@ pub struct Prosody {
     /// Hätäinen rytmi (0..1): sanat juoksevat yhteen ilman välejä ja sanojen tempo vaihtelee
     /// ("älää tule lähemmäksi!"). Pelko.
     pub hesitate: f32,
-    /// Venyvä puhe (0..1): sanojen ja fraasien loppuvokaalit pitenevät ja sävel laskee niissä,
-    /// sanavälit pitenevät. Suru.
+    /// Venyvä puhe (0..1): sanojen ja fraasien loppuvokaalit pitenevät, sävel laskee niissä ja
+    /// portaittain joka sanalla (lauseen alusta), sanavälit pitenevät. Suru.
     pub drag: f32,
     /// Hyppivä rytmi (0..1): painotavut nousevat ja pitenevät, painottomat lyhenevät. Ilo.
     pub bounce: f32,

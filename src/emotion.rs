@@ -70,11 +70,11 @@ pub const EMOTIONS: &[Emotion] = &[
         voiced:  p( 5.50, 1.40, 1.26,  1.00,  0.03, 0.29, 0.60, 0.06, 1.24,  0.10),
         whisper: p( 5.50, 1.40, 1.26,  1.00,  0.61, 0.15, 0.60, 0.06, 1.45,  0.01),
         style: Style { hesitate: 0.7, ..NO_STYLE }, before: "", after: "" },
-    // huokaus ja venyvät, laskevat sananloput
+    // hidas, venyvä ja joka sanalla matalammalle vajoava
     Emotion { name: "sadness", aliases: &["suru", "sad", "surullinen"],
         voiced:  p(-4.00, 0.30, 0.60, -5.00, -1.00, 0.15, 0.10, 0.00, 1.60, -0.40),
         whisper: p(-4.00, 0.30, 0.62, -5.00, -1.00, 0.25, 0.10, 0.00, 1.60, -0.30),
-        style: Style { drag: 1.0, ..NO_STYLE }, before: "[huokaus] ", after: "" },
+        style: Style { drag: 1.0, ..NO_STYLE }, before: "", after: "" },
     // hymyillen, hyppien ja nauraen
     Emotion { name: "joy", aliases: &["ilo", "happy", "iloinen"],
         voiced:  p( 4.00, 1.70, 1.08,  3.00,  0.30, 0.11, 0.00, 0.00, 0.95,  0.30),
@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(p.spans[1].0, "Jee!  [nauru]");
         assert_eq!(p.spans[2].0, "Moi [nauru]");
         let p = parse("[emotion: suru]Voi ei. [emotion: ilo 0.4]Jee", Prosody::NEUTRAL, false);
-        assert_eq!(p.spans[0].0, "[huokaus] Voi ei. ");
+        assert_eq!(p.spans[0].0, "Voi ei. ");
         assert_eq!(p.spans[1].0, "Jee", "heikko ilo ei naura");
     }
 

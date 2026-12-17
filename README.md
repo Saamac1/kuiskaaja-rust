@@ -28,7 +28,7 @@ Tagi on voimassa seuraavaan tunnetagiin asti. Tunteet: `neutral`, `anger`/`viha`
 `fear`/`pelko`, `sadness`/`suru`, `joy`/`ilo`.
 
 Tunteilla on oma rytminsä: viha erottelee sanat ("Älä. Tule. Lähemmäksi."), pelko on hätäinen
-ja vapiseva (sanat juoksevat yhteen), suru hidas ja venyvä ja alkaa huokauksella, ilo hymyilevä
+ja vapiseva (sanat juoksevat yhteen), suru hidas ja venyvä ja vajoaa joka sanalla matalammalle, ilo hymyilevä
 ja hyppivä ja päättyy nauruun. Ääntelyt voi kirjoittaa myös itse: `[nauru]`/`[laugh]` ja
 `[huokaus]`/`[sigh]`. Alle 0,5:n voimakkuudella tunne ei lisää ääntelyjä.
 
