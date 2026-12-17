@@ -1,0 +1,338 @@
+//! Tunteiden mittauspohjainen säätö.
+//!
+//! ```text
+//! cargo run --release --example tune -- analyze a.wav [b.wav ...]   # piirteet, b.. suhteessa a:han
+//! cargo run --release --example tune -- report                      # nykyinen taulukko vs tavoitteet
+//! cargo run --release --example tune -- sweep tension -1 0 1         # yhden säätimen vaikutus
+//! cargo run --release --example tune -- tune                        # hae arvot, tulosta taulukko
+//! ```
+//!
+//! Tavoitteet ovat muutoksia neutraaliin samalla äänellä ja tekstillä. Ne ovat kvalitatiivisen
+//! kirjallisuuden (Murray & Arnott 1993, Banse & Scherer 1996, Juslin & Laukka 2003)
+//! suunnat muutettuina numeroiksi, eivät mitattuja totuuksia.
+
+#[path = "common/features.rs"]
+mod features;
+#[path = "../src/emotion.rs"]
+#[allow(dead_code)]
+mod emotion;
+
+use features::{analyze, read_wav, Features};
+use kuiskaaja::{render_spans, Prosody, Span, Voice};
+
+const FS: u32 = 16000;
+const TEXTS: &[&str] = &[
+    "Minä olen tämän luurankoluolan vartija. Älä tule lähemmäksi.",
+    "Huoneessa on 150 luurankoa, ja kengät hukassa.",
+];
+// luuranko (natural 0, jitter 0,08) on tarkoituksella epävakaa: sen F0-mittaus ei ole luotettava,
+// joten se jätetään säädöstä pois. Se käyttää silti soinnillisten arvoja.
+const VOICED: &[&str] = &["mies", "nainen", "lapsi"];
+const WHISPER: &[&str] = &[
+    "kuiskaus",
+    "kuiskaava_luuranko",
+    "kuiskaus_selkea",
+    "luurankovahti",
+    "luurankonoita",
+    "vanha_luuranko",
+    "pikkuluuranko",
+    "luurankojattilainen",
+    "kertoja",
+];
+
+/// Mitattavat muutokset neutraaliin: kesto ja tauot ln-suhteena, äänekkyys/kallistus/dynamiikka
+/// desibeleinä, F0 puolisävelinä, F0-vaihteluväli ln-suhteena.
+const FEATS: [&str; 7] = ["kesto", "tauot", "LUFS", "alpha", "dynamiikka", "F0", "F0-väli"];
+/// Virheen mittakaava: tämän verran poikkeamaa = yksi yksikkö kustannusta.
+const SCALE: [f32; 7] = [0.04, 0.12, 0.5, 1.0, 1.0, 0.75, 0.08];
+
+struct Target {
+    name: &'static str,
+    d: [f32; 7],
+    /// Kirjallisuuden mukaiset rajat, jotta haku ei oikaise mittarin kautta
+    /// (esim. hengittävyys kirkastaa spektriä, mutta viha ei ole hengittävä).
+    bounds: &'static [(&'static str, f32, f32)],
+}
+
+#[rustfmt::skip]
+const TARGETS: &[Target] = &[
+    //                       kesto  tauot  LUFS  alpha  dynam  F0    F0-väli
+    Target { name: "anger",   d: [-0.12, -0.30,  5.0,  5.0,  1.5,  4.0,  0.40],
+             bounds: &[("breath", 0.0, 0.05), ("tension", 0.3, 1.0), ("accent", 0.2, 1.5)] },
+    Target { name: "fear",    d: [-0.22,  0.00,  1.0,  3.0,  0.0,  6.0,  0.30],
+             bounds: &[("tension", 0.0, 1.0)] },
+    Target { name: "sadness", d: [ 0.25,  0.45, -5.0, -4.0, -1.5, -2.0, -0.50],
+             bounds: &[("accent", -1.0, 0.0), ("tension", -1.0, 0.0)] },
+    Target { name: "joy",     d: [-0.08, -0.10,  2.5,  2.0,  1.0,  4.0,  0.35],
+             bounds: &[("accent", 0.0, 1.5)] },
+];
+
+fn deltas(n: &Features, e: &Features) -> [Option<f32>; 7] {
+    let both = |a: Option<f32>, b: Option<f32>| a.zip(b);
+    [
+        Some((e.dur / n.dur).ln()),
+        Some(((e.pause + 0.05) / (n.pause + 0.05)).ln()),
+        Some(e.lufs - n.lufs),
+        Some(e.alpha - n.alpha),
+        Some(e.dynamics - n.dynamics),
+        both(n.f0_st, e.f0_st).map(|(a, b)| b - a),
+        both(n.f0_range, e.f0_range).map(|(a, b)| (b.max(0.1) / a.max(0.1)).ln()),
+    ]
+}
+
+struct Case {
+    voice: Voice,
+    text: &'static str,
+    neutral: Features,
+}
+
+fn cases(names: &[&str]) -> Vec<Case> {
+    let mut out = Vec::new();
+    for n in names {
+        let voice = Voice::by_name(n).unwrap();
+        for text in TEXTS {
+            let neutral = analyze(&render_spans(&[Span::neutral(text)], &voice, FS), FS);
+            out.push(Case { voice, text, neutral });
+        }
+    }
+    out
+}
+
+/// Kaikkien tapausten muutokset (rinnakkain).
+fn measure(cases: &[Case], p: &Prosody) -> Vec<[Option<f32>; 7]> {
+    std::thread::scope(|s| {
+        let hs: Vec<_> = cases
+            .iter()
+            .map(|c| s.spawn(move || deltas(&c.neutral, &analyze(&render_spans(&[Span::new(c.text, *p)], &c.voice, FS), FS))))
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
+fn cost(ds: &[[Option<f32>; 7]], t: &Target) -> f32 {
+    let mut sum = 0.0;
+    for d in ds {
+        for i in 0..7 {
+            if let Some(v) = d[i] {
+                sum += ((v - t.d[i]) / SCALE[i]).powi(2);
+            }
+        }
+    }
+    sum / ds.len() as f32
+}
+
+/// Keskiarvo ja keskihajonta äänten yli.
+fn stats(ds: &[[Option<f32>; 7]], i: usize) -> Option<(f32, f32)> {
+    let v: Vec<f32> = ds.iter().filter_map(|d| d[i]).collect();
+    if v.is_empty() {
+        return None;
+    }
+    let m = v.iter().sum::<f32>() / v.len() as f32;
+    let sd = (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt();
+    Some((m, sd))
+}
+
+fn print_row(label: &str, ds: &[[Option<f32>; 7]], t: &Target) {
+    print!("  {label:8}");
+    for i in 0..7 {
+        match stats(ds, i) {
+            Some((m, sd)) => print!(" {m:+6.2}±{sd:4.2}"),
+            None => print!(" {:>11}", "–"),
+        }
+    }
+    println!("  kustannus {:6.1}", cost(ds, t));
+}
+
+fn print_header() {
+    print!("  {:8}", "");
+    for f in FEATS {
+        print!(" {f:>11}");
+    }
+    println!();
+}
+
+fn print_target(t: &Target, whisper: bool) {
+    print!("  {:8}", "tavoite");
+    for i in 0..7 {
+        if whisper && i >= 5 {
+            print!(" {:>11}", "–");
+        } else {
+            print!(" {:+6.2}     ", t.d[i]);
+        }
+    }
+    println!();
+}
+
+/// Säädettävät kentät: (nimi, getter/setter-indeksi, alaraja, yläraja, alkuaskel).
+const PARAMS: &[(&str, f32, f32, f32)] = &[
+    ("pitch_st", -8.0, 10.0, 1.0),
+    ("range", 0.3, 2.5, 0.2),
+    ("rate", 0.6, 1.6, 0.08),
+    ("gain_db", -10.0, 8.0, 1.0),
+    ("tension", -1.0, 1.0, 0.2),
+    ("pause_mul", 0.3, 2.5, 0.2),
+    ("accent", -1.0, 1.5, 0.2),
+    ("breath", 0.0, 0.3, 0.05),
+];
+
+fn field<'a>(p: &'a mut Prosody, name: &str) -> &'a mut f32 {
+    match name {
+        "pitch_st" => &mut p.pitch_st,
+        "range" => &mut p.range,
+        "rate" => &mut p.rate,
+        "gain_db" => &mut p.gain_db,
+        "tension" => &mut p.tension,
+        "pause_mul" => &mut p.pause_mul,
+        "accent" => &mut p.accent,
+        "breath" => &mut p.breath,
+        "tremolo" => &mut p.tremolo,
+        "jitter" => &mut p.jitter,
+        _ => panic!("tuntematon kenttä {name}"),
+    }
+}
+
+/// Koordinaattihaku: jokaista parametria kokeillaan ±askel, parannus hyväksytään,
+/// askeleet puolittuvat, kun mikään ei parane.
+fn optimize(cases: &[Case], start: Prosody, t: &Target, params: &[&str]) -> Prosody {
+    let mut best = start;
+    for &(name, lo, hi) in t.bounds {
+        let f = field(&mut best, name);
+        *f = f.clamp(lo, hi);
+    }
+    let mut best_cost = cost(&measure(cases, &best), t);
+    let mut steps: Vec<f32> = params.iter().map(|n| PARAMS.iter().find(|p| p.0 == *n).unwrap().3).collect();
+    for _round in 0..6 {
+        let mut improved = true;
+        let mut sweeps = 0;
+        while improved && sweeps < 8 {
+            improved = false;
+            sweeps += 1;
+            for (k, name) in params.iter().enumerate() {
+                let &(_, mut lo, mut hi, _) = PARAMS.iter().find(|p| p.0 == *name).unwrap();
+                if let Some(&(_, blo, bhi)) = t.bounds.iter().find(|b| b.0 == *name) {
+                    (lo, hi) = (lo.max(blo), hi.min(bhi));
+                }
+                for dir in [1.0, -1.0] {
+                    let mut c = best;
+                    let f = field(&mut c, name);
+                    *f = (*f + dir * steps[k]).clamp(lo, hi);
+                    let cc = cost(&measure(cases, &c), t);
+                    if cc < best_cost - 1e-4 {
+                        (best, best_cost) = (c, cc);
+                        improved = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for s in &mut steps {
+            *s *= 0.5;
+        }
+    }
+    best
+}
+
+fn fmt_p(p: &Prosody) -> String {
+    format!(
+        "p({:5.2}, {:4.2}, {:4.2}, {:5.2}, {:5.2}, {:4.2}, {:4.2}, {:4.2}, {:4.2}, {:5.2})",
+        p.pitch_st, p.range, p.rate, p.gain_db, p.tension, p.breath, p.tremolo, p.jitter, p.pause_mul, p.accent
+    )
+}
+
+fn report_or_tune(tune: bool) {
+    let classes = [("soinnilliset", VOICED, false), ("kuiskaavat", WHISPER, true)];
+    let built: Vec<_> = classes.iter().map(|(_, names, _)| cases(names)).collect();
+    let mut table = Vec::new();
+    for t in TARGETS {
+        let e = emotion::EMOTIONS.iter().find(|e| e.name == t.name).unwrap();
+        println!("\n{}:", t.name);
+        let mut out = [Prosody::NEUTRAL; 2];
+        let mut voiced_tuned = e.voiced;
+        for (ci, (cname, _, whisper)) in classes.iter().enumerate() {
+            let cs = &built[ci];
+            let start = e.prosody(*whisper);
+            println!(" {cname} ({} ääntä × {} tekstiä)", cs.len() / TEXTS.len(), TEXTS.len());
+            print_header();
+            print_target(t, *whisper);
+            let before = measure(cs, &start);
+            print_row("nyt", &before, t);
+            if tune {
+                // kuiskauksessa perussäveltä ei voi mitata: sävelsiirto ja vaihteluväli
+                // otetaan soinnillisten tuloksesta (siirto näkyy formantteina)
+                let (s0, params): (Prosody, &[&str]) = if *whisper {
+                    (Prosody { pitch_st: voiced_tuned.pitch_st, range: voiced_tuned.range, ..start },
+                     &["rate", "gain_db", "tension", "pause_mul", "accent"])
+                } else {
+                    (start, &["pitch_st", "range", "rate", "gain_db", "tension", "pause_mul", "accent", "breath"])
+                };
+                let tuned = optimize(cs, s0, t, params);
+                print_row("säädetty", &measure(cs, &tuned), t);
+                if !*whisper {
+                    voiced_tuned = tuned;
+                }
+                out[ci] = tuned;
+            }
+        }
+        table.push((t.name, out));
+    }
+    if tune {
+        println!("\nTaulukko (voiced / whisper):");
+        for (name, [v, w]) in table {
+            println!("  {name:8} voiced:  {}", fmt_p(&v));
+            println!("  {name:8} whisper: {}", fmt_p(&w));
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("analyze") if args.len() >= 2 => {
+            let fs: Vec<_> = args[1..]
+                .iter()
+                .map(|p| read_wav(p).map(|(x, fs)| (p.clone(), analyze(&x, fs))))
+                .collect::<Result<_, _>>()
+                .unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(1)
+                });
+            for (path, f) in &fs {
+                println!("{path}\n  {f:.2?}");
+            }
+            for (path, f) in &fs[1..] {
+                print!("{path} vs {}:", fs[0].0);
+                for (name, d) in FEATS.iter().zip(deltas(&fs[0].1, f)) {
+                    match d {
+                        Some(v) => print!(" {name} {v:+.2}"),
+                        None => print!(" {name} –"),
+                    }
+                }
+                println!();
+            }
+        }
+        Some("report") => report_or_tune(false),
+        Some("sweep") if args.len() >= 3 => {
+            let classes = [("soinnilliset", cases(VOICED)), ("kuiskaavat", cases(WHISPER))];
+            let vals: Vec<f32> = args[2..].iter().map(|v| v.parse().expect("luku")).collect();
+            for (cname, cs) in &classes {
+                println!("{cname}, {}:", args[1]);
+                print_header();
+                for v in &vals {
+                    let mut p = Prosody::NEUTRAL;
+                    *field(&mut p, &args[1]) = *v;
+                    let ds = measure(cs, &p);
+                    print!("  {v:<8}");
+                    for i in 0..7 {
+                        match stats(&ds, i) {
+                            Some((m, sd)) => print!(" {m:+6.2}±{sd:4.2}"),
+                            None => print!(" {:>11}", "–"),
+                        }
+                    }
+                    println!();
+                }
+            }
+        }
+        Some("tune") => report_or_tune(true),
+        _ => eprintln!("käyttö: tune analyze a.wav [b.wav ...] | report | tune"),
+    }
+}

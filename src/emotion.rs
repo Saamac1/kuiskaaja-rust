@@ -9,79 +9,56 @@
 
 use kuiskaaja::Prosody;
 
-/// Tunteiden akustiset piirteet (Murray & Arnott 1993, Scherer 2003 mukaillen).
+/// Tunne: nimi, suomenkieliset ja muut nimet sekä prosodia soinnillisille ja kuiskaaville äänille.
+pub struct Emotion {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub voiced: Prosody,
+    pub whisper: Prosody,
+}
+
+#[allow(clippy::too_many_arguments)]
+const fn p(
+    pitch_st: f32, range: f32, rate: f32, gain_db: f32, tension: f32,
+    breath: f32, tremolo: f32, jitter: f32, pause_mul: f32, accent: f32,
+) -> Prosody {
+    Prosody { pitch_st, range, rate, gain_db, tension, breath, tremolo, jitter, pause_mul, accent }
+}
+
+/// Tunteiden akustiset piirteet (Murray & Arnott 1993, Banse & Scherer 1996 mukaillen).
+/// Arvot on haettu mittaamalla: `cargo run --release --example tune -- tune` (tavoitteet ja
+/// kirjallisuuden rajat ovat tiedostossa examples/tune.rs).
 /// Kuiskaavissa äänissä perussäveltä ei ole, joten niissä tunne kuuluu tempona,
 /// voimakkuutena, jännittyneisyytenä, painoina, taukoina ja vapinana.
-pub const EMOTIONS: &[(&str, &[&str], Prosody)] = &[
-    ("neutral", &["neutraali"], Prosody::NEUTRAL),
-    (
-        "anger",
-        &["viha", "angry", "vihainen"],
-        Prosody {
-            pitch_st: 3.0,
-            range: 1.6,
-            rate: 1.15,
-            gain_db: 4.0,
-            tension: 0.8,
-            breath: 0.0,
-            tremolo: 0.0,
-            jitter: 0.01,
-            pause_mul: 0.7,
-            accent: 0.8,
-        },
-    ),
-    (
-        "fear",
-        &["pelko", "afraid", "peloissaan"],
-        Prosody {
-            pitch_st: 6.0,
-            range: 1.4,
-            rate: 1.3,
-            gain_db: 0.0,
-            tension: 0.3,
-            breath: 0.15,
-            tremolo: 0.35,
-            jitter: 0.03,
-            pause_mul: 0.8,
-            accent: 0.2,
-        },
-    ),
-    (
-        "sadness",
-        &["suru", "sad", "surullinen"],
-        Prosody {
-            pitch_st: -3.0,
-            range: 0.5,
-            rate: 0.8,
-            gain_db: -4.0,
-            tension: -0.6,
-            breath: 0.2,
-            tremolo: 0.1,
-            jitter: 0.0,
-            pause_mul: 1.6,
-            accent: -0.5,
-        },
-    ),
-    (
-        "joy",
-        &["ilo", "happy", "iloinen"],
-        Prosody {
-            pitch_st: 4.0,
-            range: 1.5,
-            rate: 1.1,
-            gain_db: 2.0,
-            tension: 0.2,
-            breath: 0.03,
-            tremolo: 0.0,
-            jitter: 0.0,
-            pause_mul: 0.9,
-            accent: 0.4,
-        },
-    ),
+#[rustfmt::skip]
+pub const EMOTIONS: &[Emotion] = &[
+    //                                                 pitch  range rate  gain  tens  breath trem  jit   pause accent
+    Emotion { name: "neutral", aliases: &["neutraali"],
+        voiced:  Prosody::NEUTRAL,
+        whisper: Prosody::NEUTRAL },
+    Emotion { name: "anger", aliases: &["viha", "angry", "vihainen"],
+        voiced:  p( 3.00, 1.30, 1.07,  5.31,  0.89, 0.05, 0.00, 0.01, 0.80,  0.60),
+        whisper: p( 3.00, 1.30, 1.15,  5.09,  1.00, 0.00, 0.00, 0.01, 1.05,  0.41) },
+    Emotion { name: "fear", aliases: &["pelko", "afraid", "peloissaan"],
+        voiced:  p( 5.00, 1.40, 1.30,  1.00,  0.01, 0.29, 0.35, 0.03, 1.23,  0.20),
+        whisper: p( 5.00, 1.40, 1.34,  1.00,  0.61, 0.15, 0.35, 0.03, 1.60,  0.22) },
+    Emotion { name: "sadness", aliases: &["suru", "sad", "surullinen"],
+        voiced:  p(-1.38, 0.55, 0.80, -5.00, -1.00, 0.00, 0.10, 0.00, 1.12,  0.00),
+        whisper: p(-1.38, 0.55, 0.80, -5.00, -1.00, 0.20, 0.10, 0.00, 1.05,  0.00) },
+    Emotion { name: "joy", aliases: &["ilo", "happy", "iloinen"],
+        voiced:  p( 2.75, 1.35, 1.06,  2.50,  0.19, 0.12, 0.00, 0.00, 0.95,  0.19),
+        whisper: p( 2.75, 1.35, 1.04,  2.53,  0.47, 0.03, 0.00, 0.00, 0.95,  0.35) },
 ];
 
+impl Emotion {
+    pub fn prosody(&self, whisper: bool) -> Prosody {
+        if whisper { self.whisper } else { self.voiced }
+    }
+}
+
 /// Hakee tunteen nimellä (englanniksi tai suomeksi) ja voimakkuudella, esim. `"viha 0.6"`.
-pub fn lookup(spec: &str) -> Result<Prosody, String> {
+/// `whisper` valitsee kuiskaavien äänten arvot.
+pub fn lookup(spec: &str, whisper: bool) -> Result<Prosody, String> {
     let mut parts = spec.split_whitespace();
     let name = parts.next().unwrap_or("").to_lowercase();
     let intensity = match parts.next() {
@@ -97,15 +74,15 @@ pub fn lookup(spec: &str) -> Result<Prosody, String> {
     }
     EMOTIONS
         .iter()
-        .find(|(n, aliases, _)| *n == name || aliases.contains(&name.as_str()))
-        .map(|(_, _, p)| p.scaled(intensity))
+        .find(|e| e.name == name || e.aliases.contains(&name.as_str()))
+        .map(|e| e.prosody(whisper).scaled(intensity))
         .ok_or_else(|| format!("tuntematon tunne '{name}'. Vaihtoehdot: {}", names()))
 }
 
 pub fn names() -> String {
     EMOTIONS
         .iter()
-        .map(|(n, a, _)| format!("{n} ({})", a.join(", ")))
+        .map(|e| format!("{} ({})", e.name, e.aliases.join(", ")))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -118,8 +95,8 @@ pub struct Parsed {
 }
 
 /// Pilkkoo tekstin tunnetagien kohdalta. `base` on prosodia ennen ensimmäistä tagia
-/// ja `[/emotion]`-tagin jälkeen.
-pub fn parse(text: &str, base: Prosody) -> Parsed {
+/// ja `[/emotion]`-tagin jälkeen; `whisper` valitsee kuiskaavien äänten arvot.
+pub fn parse(text: &str, base: Prosody, whisper: bool) -> Parsed {
     let mut out = Parsed::default();
     let mut cur = base;
     let mut buf = String::new();
@@ -144,7 +121,7 @@ pub fn parse(text: &str, base: Prosody) -> Parsed {
             }
         } else {
             match tag.split_once(':') {
-                Some((key, val)) if matches!(key.trim(), "emotion" | "tunne") => match lookup(val) {
+                Some((key, val)) if matches!(key.trim(), "emotion" | "tunne") => match lookup(val, whisper) {
                     Ok(p) => Some(p),
                     Err(e) => {
                         out.warnings.push(e);
@@ -176,7 +153,7 @@ mod tests {
     use super::*;
 
     fn anger() -> Prosody {
-        lookup("anger").unwrap()
+        lookup("anger", false).unwrap()
     }
 
     #[test]
@@ -184,6 +161,7 @@ mod tests {
         let p = parse(
             "Minä olen tämän luurankoluolan vartija. [emotion: anger]Älä tule lähemmäksi!!!",
             Prosody::NEUTRAL,
+            false,
         );
         assert!(p.warnings.is_empty());
         assert_eq!(p.spans.len(), 2);
@@ -193,7 +171,7 @@ mod tests {
 
     #[test]
     fn finnish_intensity_and_reset() {
-        let p = parse("[tunne: viha 0.5]a [/tunne]b [emotion: neutral]c", Prosody::NEUTRAL);
+        let p = parse("[tunne: viha 0.5]a [/tunne]b [emotion: neutral]c", Prosody::NEUTRAL, false);
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
         assert_eq!(p.spans[0].1, anger().scaled(0.5));
         assert_eq!(p.spans[1].1, Prosody::NEUTRAL);
@@ -202,17 +180,19 @@ mod tests {
 
     #[test]
     fn bad_tags_warn_and_are_dropped() {
-        let p = parse("a [emotion: raivo]b [foo]c [emotion: anger 3]d [kesken", Prosody::NEUTRAL);
+        let p = parse("a [emotion: raivo]b [foo]c [emotion: anger 3]d [kesken", Prosody::NEUTRAL, false);
         assert_eq!(p.warnings.len(), 4, "{:?}", p.warnings);
         assert_eq!(p.spans, vec![("a b c d ".to_string(), Prosody::NEUTRAL)]);
     }
 
     #[test]
     fn every_emotion_resolves() {
-        for (name, aliases, prosody) in EMOTIONS {
-            assert_eq!(lookup(name).unwrap(), *prosody);
-            for a in *aliases {
-                assert_eq!(lookup(a).unwrap(), *prosody);
+        for e in EMOTIONS {
+            for w in [false, true] {
+                assert_eq!(lookup(e.name, w).unwrap(), e.prosody(w));
+                for a in e.aliases {
+                    assert_eq!(lookup(a, w).unwrap(), e.prosody(w));
+                }
             }
         }
     }

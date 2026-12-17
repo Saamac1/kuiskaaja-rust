@@ -20,7 +20,7 @@ struct Args {
     wav: Option<PathBuf>,
     rate: u32,
     natural: Option<f32>,
-    emotion: Prosody,
+    emotion: Option<String>,
     text: String,
 }
 
@@ -30,7 +30,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         wav: None,
         rate: 16000,
         natural: None,
-        emotion: Prosody::NEUTRAL,
+        emotion: None,
         text: "Tervetuloa luolaan.".into(),
     };
     let mut it = std::env::args().skip(1);
@@ -39,7 +39,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         match arg.as_str() {
             "-v" => a.voice = val("-v")?,
             "-w" => a.wav = Some(val("-w")?.into()),
-            "-e" => a.emotion = emotion::lookup(&val("-e")?)?,
+            "-e" => a.emotion = Some(val("-e")?),
             "-r" => {
                 let s = val("-r")?;
                 a.rate = s
@@ -101,7 +101,11 @@ fn run() -> Result<(), String> {
     if let Some(n) = a.natural {
         voice.natural = n;
     }
-    let parsed = emotion::parse(&a.text, a.emotion);
+    let base = match &a.emotion {
+        Some(spec) => emotion::lookup(spec, voice.whisper)?,
+        None => Prosody::NEUTRAL,
+    };
+    let parsed = emotion::parse(&a.text, base, voice.whisper);
     for w in &parsed.warnings {
         eprintln!("varoitus: {w}");
     }

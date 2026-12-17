@@ -36,6 +36,8 @@ pub struct Seg {
     pub sentence: usize,
     /// spanin prosodia (huutomerkin korostus mukaan lukien)
     pub pro: Prosody,
+    /// klusiilin purkaus (vaimenee nopeasti, ks. synth)
+    pub burst: bool,
 }
 
 /// Äänneluokan siirtymäaika (s): kuinka nopeasti formantit liikkuvat.
@@ -45,7 +47,7 @@ fn class_tau(code: u8) -> f32 {
         b'm' | b'n' | NG => 0.014,
         b's' | b'f' => 0.012,
         b'r' => 0.018,
-        b'l' | b'v' => 0.026,
+        b'l' | b'v' => 0.020,
         b'j' => 0.030,
         b'h' => 0.022,
         c if is_vowel(c) => 0.022,
@@ -156,12 +158,18 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
                 s.stressed = true;
                 dm *= 1.0 + nat * 0.10;
                 dm *= 1.0 + 0.15 * pro.accent;
-                let acc_amp = (1.0 + 0.25 * pro.accent).max(0.3);
+                let acc_amp = (1.0 + 0.5 * pro.accent).max(0.3);
                 s.av *= acc_amp;
                 s.asp *= acc_amp;
-            } else if info[i].syl == 1 {
-                // huipun jälkeinen lasku jatkuu toiselle tavulle
-                s.f0mul = nat * 0.30 * (0.22 - 0.12 * wf) * acc_f0;
+            } else {
+                if info[i].syl == 1 {
+                    // huipun jälkeinen lasku jatkuu toiselle tavulle
+                    s.f0mul = nat * 0.30 * (0.22 - 0.12 * wf) * acc_f0;
+                }
+                // painottomat tavut heikkenevät korostettaessa: kontrasti kasvaa
+                let unacc_amp = (1.0 - 0.2 * pro.accent).clamp(0.4, 1.3);
+                s.av *= unacc_amp;
+                s.asp *= unacc_amp;
             }
             if info[i].halflong {
                 dm *= 1.0 + nat * 0.40;
@@ -187,6 +195,7 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
             seg.push(cl);
             // purkaus: lyhyt kohinapurske
             let mut b = s;
+            b.burst = true;
             if matches!(t[i].code, b'k' | b'g') {
                 let nx = t.get(i + 1).map_or(b'a', |x| x.code);
                 b.ffc = if is_front(nx) { 3000.0 } else { 1800.0 };

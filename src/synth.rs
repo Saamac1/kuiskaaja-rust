@@ -13,8 +13,14 @@ const ASP_GAIN: f32 = 0.6;
 const PRE_EMPH: f32 = 2.0;
 const WHISPER_FRIC: f32 = 1.6;
 const WHISPER_PRE: f32 = 0.8;
+/// Kuiskauskohinan alipäästön kerroin neutraalisti.
+const WHISPER_LP: f32 = 0.45;
 /// Kuiskauksessa sävelsiirto näkyy formanttien siirtona: osuus oktaavista.
 const WHISPER_PITCH_FORMANT: f32 = 0.15;
+/// Klusiilin purkaus on täysi tämän ajan (s) ja vaimenee sitten aikavakiolla BURST_TAU;
+/// tasainen kohina koko purkauksen ajan kuulosti frikatiivilta ("ts", "kch").
+const BURST_HOLD: f32 = 0.005;
+const BURST_TAU: f32 = 0.005;
 /// Prosodian vaihdon tasoitus (s).
 const PROSODY_TAU: f32 = 0.06;
 /// normalisoinnin huippu
@@ -148,6 +154,12 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let (mut t_av, mut t_asp, mut t_af, mut t_f0m) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         if let Some(s) = s {
             (t_av, t_asp, t_af, t_f0m) = (s.av, s.asp, s.af, s.f0mul);
+            if s.burst {
+                let past = spos as f32 / fs - BURST_HOLD;
+                if past > 0.0 {
+                    t_af *= (-past / BURST_TAU).exp();
+                }
+            }
             if si != kf_seg {
                 kf = smooth_k(s.tau, fs);
                 kf_seg = si;
@@ -230,9 +242,15 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
             period_jit = 1.0 + (v.jitter + sp.jitter + 0.15 * cw) * rng.next();
             shim = 1.0 + (0.04 * nat + 0.35 * cw) * rng2.next(); // shimmer
         }
-        // jännittynyt: lyhyempi avoin vaihe ja vähemmän pehmennystä
-        let oq = (v.oq * (1.0 - 0.2 * tension)).clamp(0.1, 0.95);
-        let tilt = (v.tilt - 0.25 * tension).clamp(0.0, 0.95);
+        // jännittynyt: lyhyempi avoin vaihe ja vähemmän pehmennystä; tilt siirtyy suhteessa
+        // äänen omaan arvoon, ettei se kyllästy äänillä, joiden tilt on valmiiksi suuri
+        let oq = (v.oq * (1.0 - 0.3 * tension)).clamp(0.1, 0.95);
+        let tilt = if tension >= 0.0 {
+            v.tilt * (1.0 - 0.8 * tension)
+        } else {
+            v.tilt - 0.6 * tension * (0.85 - v.tilt).max(0.0)
+        }
+        .clamp(0.0, 0.95);
         let x = phase / oq;
         let (gk, gr) = if x < 1.0 {
             (2.0 * x - 3.0 * x * x, rosenberg_d(x)) // KLGLOTT88, Rosenberg/LF-tyyppinen
@@ -247,7 +265,9 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let breath = (v.breath + sp.breath).clamp(0.0, 1.0);
         let br = breath * (1.0 + nat * if tail > 0.0 { 0.8 * tail.min(1.0) } else { 0.0 });
         let anz = if v.whisper {
-            wlp += 0.45 * (nz - wlp); // pehmeämpi suhina
+            // pehmeämpi suhina; jännittyneenä alipäästö aukeaa (kirkkaampi), veltosti sulkeutuu
+            let k = (WHISPER_LP * (1.2 * tension).exp2()).clamp(0.15, 0.95);
+            wlp += k * (nz - wlp);
             wlp * 1.6
         } else {
             nz
@@ -255,7 +275,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let src = sav * shim * (tiltst + br * nz * open) + sasp * ASP_GAIN * anz;
 
         let mut y = r4.run(r3.run(r2.run(r1.run(src))));
-        let pe = pre * (1.0 + 0.5 * tension).max(0.0);
+        let pe = pre * (1.0 + 0.8 * tension).max(0.0);
         let e = y + pe * (y - pre_y1); // kirkastus
         pre_y1 = y;
         y = e;

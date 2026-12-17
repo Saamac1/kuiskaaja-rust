@@ -32,7 +32,8 @@ pub const Q: u8 = b'?';
 pub const EXCL: u8 = b'!';
 
 pub const LONG_MUL_VOWEL: f32 = 1.9;
-pub const LONG_MUL_CONS: f32 = 1.8;
+/// Suomen pitkä konsonantti on n. 2–3-kertainen lyhyeen; 1,8 kuulosti lyhyeltä ("kalloon" -> "kaloon").
+pub const LONG_MUL_CONS: f32 = 2.3;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Phoneme {
@@ -97,11 +98,12 @@ pub const PHONEMES: &[Phoneme] = &[
     p(b'h',  ASP,      0.0,    0.0,    0.0, 0.0,  0.45, 0.0,   0.0,    0.0,    65.0,  0.0),
     // klusiilit: formantit = lokuskohteet sulkeuman ajan
     p(b'p',  STOP,   250.0,  900.0, 2200.0, 0.0,  0.0,  0.10,  1200.0, 2500.0, 70.0, 12.0),
-    p(b't',  STOP,   250.0, 1700.0, 2600.0, 0.0,  0.0,  0.13,  4000.0, 2500.0, 65.0, 14.0),
-    p(b'k',  STOP,   250.0, 2000.0, 2500.0, 0.0,  0.0,  0.13,  2200.0, 1500.0, 70.0, 20.0),
+    // t: hammasäänne, lyhyt ja heikko laajakaistainen purkaus (pitkä ja voimakas kuulosti "ts":ltä)
+    p(b't',  STOP,   250.0, 1700.0, 2600.0, 0.0,  0.0,  0.045, 4000.0, 4500.0, 65.0,  6.0),
+    p(b'k',  STOP,   250.0, 2000.0, 2500.0, 0.0,  0.0,  0.13,  2200.0, 1500.0, 70.0, 14.0),
     p(b'b',  STOP,   250.0,  900.0, 2200.0, 0.3,  0.0,  0.07,  1200.0, 2500.0, 60.0, 10.0),
-    p(b'd',  STOP,   250.0, 1700.0, 2600.0, 0.3,  0.0,  0.09,  3500.0, 2500.0, 50.0, 10.0),
-    p(b'g',  STOP,   250.0, 2000.0, 2500.0, 0.3,  0.0,  0.09,  2200.0, 1500.0, 60.0, 14.0),
+    p(b'd',  STOP,   250.0, 1700.0, 2600.0, 0.3,  0.0,  0.035, 3500.0, 4500.0, 50.0,  5.0),
+    p(b'g',  STOP,   250.0, 2000.0, 2500.0, 0.3,  0.0,  0.09,  2200.0, 1500.0, 60.0, 10.0),
     // tauot
     p(SP,    PAUSE,    0.0,    0.0,    0.0, 0.0,  0.0,  0.0,   0.0,    0.0,    25.0,  0.0),
     p(COM,   PAUSE,    0.0,    0.0,    0.0, 0.0,  0.0,  0.0,   0.0,    0.0,   160.0,  0.0),

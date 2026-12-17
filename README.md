@@ -36,6 +36,18 @@ jännittyneisyytenä (kirkkaus, purkausten terävyys), painoina, taukoina ja vap
 sävelsiirto näkyy pienenä formanttisiirtona. Huutomerkki korostaa lauseen painotavuja.
 Mitat: `cargo run --release --example emotions`.
 
+Tunnetaulukon arvot on haettu mittaamalla (`examples/tune.rs`): työkalu mittaa puhenopeuden,
+taukojen, äänekkyyden, spektrin kallistuksen (alpha ratio), dynamiikan ja perussävelen
+muutokset neutraaliin ja hakee prosodia-arvot kohti kirjallisuuden suuntia (erikseen
+soinnillisille ja kuiskaaville äänille). Tavoitteet ja kirjallisuuden rajat ovat tiedostossa.
+
+```sh
+cargo run --release --example tune -- analyze neutraali.wav vihainen.wav  # piirteet ja erot
+cargo run --release --example tune -- sweep tension -1 0 1                # säätimen vaikutus
+cargo run --release --example tune -- report                              # taulukko vs tavoitteet
+cargo run --release --example tune -- tune                                # hae uudet arvot
+```
+
 ## API
 
 ```rust
