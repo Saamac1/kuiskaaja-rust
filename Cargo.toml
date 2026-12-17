@@ -1,0 +1,18 @@
+[package]
+name = "kuiskaaja"
+version = "0.1.0"
+edition = "2021"
+description = "Pieni suomenkielinen formanttisyntetisaattori (Klatt-tyylinen), Rust-porttaus puhe-kirjastosta"
+
+[lib]
+name = "kuiskaaja"
+path = "src/lib.rs"
+
+[[bin]]
+name = "puhu"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3

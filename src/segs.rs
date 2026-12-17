@@ -1,0 +1,228 @@
+//! Tokenit -> segmentit: kestot, painotus, klusiilien sulkeuma + purkaus, koartikulaatio.
+
+use crate::phonemes::{self as ph, is_front, is_pause, is_vowel, Phoneme, NG};
+use crate::text::{analyse, Tok};
+use crate::voice::Voice;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Seg {
+    pub f1: f32,
+    pub f2: f32,
+    pub f3: f32,
+    pub av: f32,
+    pub asp: f32,
+    pub af: f32,
+    pub ffc: f32,
+    pub fbw: f32,
+    /// painotus (F0-kerroin)
+    pub f0mul: f32,
+    /// näytteinä
+    pub len: usize,
+    pub trill: bool,
+    pub nasal: bool,
+    pub vowel: bool,
+    /// foneemikoodi
+    pub code: u8,
+    pub long: bool,
+    /// sanan ensimmäinen tavu
+    pub stressed: bool,
+    /// siirtymän aikavakio tähän segmenttiin, s
+    pub tau: f32,
+}
+
+/// Äänneluokan siirtymäaika (s): kuinka nopeasti formantit liikkuvat.
+fn class_tau(code: u8) -> f32 {
+    match code {
+        b'p' | b't' | b'k' | b'b' | b'd' | b'g' => 0.010,
+        b'm' | b'n' | NG => 0.014,
+        b's' | b'f' => 0.012,
+        b'r' => 0.018,
+        b'l' | b'v' => 0.026,
+        b'j' => 0.030,
+        b'h' => 0.022,
+        c if is_vowel(c) => 0.022,
+        _ => 0.014,
+    }
+}
+
+/// Locus-yhtälön kulmakerroin: kuinka paljon konsonantin F2 mukautuu seuraavaan vokaaliin.
+fn class_coart(code: u8) -> f32 {
+    match code {
+        b'p' | b'b' | b'm' => 0.45,
+        b't' | b'd' | b'n' => 0.30,
+        b'k' | b'g' | NG => 0.55,
+        b'l' => 0.45,
+        b'r' => 0.40,
+        b'v' => 0.35,
+        b's' | b'f' => 0.30,
+        b'j' => 0.15,
+        _ => 0.0,
+    }
+}
+
+fn samples(ms: f32, sr_ms: f32) -> usize {
+    (ms * sr_ms).max(0.0) as usize
+}
+
+/// h: lainaa seuraavan (saman fraasin) tai edellisen vokaalin formantit, muuten a:n.
+fn h_vowel(t: &[Tok], i: usize) -> &'static Phoneme {
+    let next = t[i + 1..]
+        .iter()
+        .take_while(|x| !is_pause(x.code))
+        .find(|x| is_vowel(x.code));
+    let prev = || t[..i].iter().rev().find(|x| is_vowel(x.code));
+    next.or_else(prev)
+        .and_then(|x| ph::find(x.code))
+        .or_else(|| ph::find(b'a'))
+        .expect("a on taulukossa")
+}
+
+pub fn build(t: &[Tok], v: &Voice, fs: f32) -> Vec<Seg> {
+    let nt = t.len();
+    let mut seg: Vec<Seg> = Vec::with_capacity(nt * 2);
+    let (mut word_start, mut stress_open) = (true, false);
+    let ms = fs / 1000.0 / v.speed;
+    let nat = v.natural;
+    let (info, nwords) = analyse(t);
+    let word_frac = |w: usize| if nwords > 1 { w as f32 / (nwords - 1) as f32 } else { 0.0 };
+
+    for i in 0..nt {
+        let Some(p) = ph::find(t[i].code) else { continue };
+        let mut s = Seg {
+            f1: p.f1,
+            f2: p.f2,
+            f3: p.f3,
+            av: p.av,
+            asp: p.asp,
+            af: p.af,
+            ffc: p.ffc,
+            fbw: p.fbw,
+            nasal: p.has(ph::NASAL),
+            trill: p.has(ph::TRILL),
+            vowel: p.has(ph::VOWEL),
+            code: t[i].code,
+            long: t[i].long,
+            ..Default::default()
+        };
+
+        if p.has(ph::PAUSE) {
+            s.len = samples(p.dur, ms);
+            if v.whisper && s.code == ph::SP {
+                s.len *= 2; // kuiskaus: selvemmät sanarajat
+            }
+            // tauon formantit: pidä edellisen arvot, ettei tasoitus hyppää
+            (s.f1, s.f2, s.f3) = match seg.last() {
+                Some(l) => (l.f1, l.f2, l.f3),
+                None => (500.0, 1500.0, 2500.0),
+            };
+            seg.push(s);
+            word_start = true;
+            stress_open = false;
+            continue;
+        }
+
+        // duraatiokerroin luonnollisuudesta
+        let mut dm = 1.0f32;
+
+        if p.has(ph::VOWEL) {
+            if word_start {
+                stress_open = true;
+                word_start = false;
+            }
+            let wf = word_frac(info[i].word);
+            if stress_open {
+                // sanakohtainen sävelhuippu, madaltuu lauseen edetessä
+                s.f0mul = (1.0 - nat) * 0.15 + nat * (0.22 - 0.12 * wf);
+                s.stressed = true;
+                dm *= 1.0 + nat * 0.10;
+            } else if info[i].syl == 1 {
+                // huipun jälkeinen lasku jatkuu toiselle tavulle
+                s.f0mul = nat * 0.30 * (0.22 - 0.12 * wf);
+            }
+            if info[i].halflong {
+                dm *= 1.0 + nat * 0.40;
+            }
+            if info[i].phrase_final {
+                dm *= 1.0 + nat * 0.30;
+            }
+        } else if !word_start && stress_open {
+            stress_open = false; // ensimmäinen tavu päättyi
+        }
+
+        if p.has(ph::ASP) {
+            let q = h_vowel(t, i);
+            (s.f1, s.f2, s.f3) = (q.f1, q.f2, q.f3);
+        }
+
+        if p.has(ph::STOP) {
+            // sulkeuma: hiljaisuus (tai heikko soinnillisuus) lokusformanteilla
+            let mut cl = s;
+            cl.af = 0.0;
+            cl.asp = 0.0;
+            cl.len = samples(p.dur * if t[i].long { 2.2 } else { 1.0 }, ms);
+            seg.push(cl);
+            // purkaus: lyhyt kohinapurske
+            let mut b = s;
+            if matches!(t[i].code, b'k' | b'g') {
+                let nx = t.get(i + 1).map_or(b'a', |x| x.code);
+                b.ffc = if is_front(nx) { 3000.0 } else { 1800.0 };
+            }
+            b.len = samples(p.burst, ms);
+            seg.push(b);
+            continue;
+        }
+
+        let mul = match (t[i].long, p.has(ph::VOWEL)) {
+            (false, _) => 1.0,
+            (true, true) => ph::LONG_MUL_VOWEL,
+            (true, false) => ph::LONG_MUL_CONS,
+        };
+        s.len = samples(p.dur * mul * dm, ms);
+        seg.push(s);
+    }
+
+    coarticulate(&mut seg, nat);
+    seg
+}
+
+/// Siirtymäajat, konsonanttien lokusten mukautuminen ja painottomien vokaalien reduktio.
+fn coarticulate(seg: &mut [Seg], nat: f32) {
+    let ns = seg.len();
+    for i in 0..ns {
+        let code = seg[i].code;
+
+        // siirtymän aikavakio: rajan molempien äänteiden keskiarvo
+        let mut tb = class_tau(code);
+        if i > 0 && !is_pause(seg[i - 1].code) {
+            tb = 0.5 * (tb + class_tau(seg[i - 1].code));
+            if seg[i].vowel && seg[i - 1].vowel && seg[i - 1].code != code {
+                tb = 0.032; // diftongi liukuu
+            }
+        }
+        seg[i].tau = (1.0 - nat) * 0.014 + nat * tb;
+        if is_pause(code) || nat <= 0.0 {
+            continue;
+        }
+
+        if !seg[i].vowel && code != b'h' {
+            // konsonantin lokus mukautuu seuraavaan (tai edelliseen) vokaaliin
+            let next = (i + 1..ns)
+                .find(|&j| seg[j].vowel || is_pause(seg[j].code))
+                .filter(|&j| seg[j].vowel);
+            let target = next.or_else(|| (0..i).rev().find(|&j| seg[j].vowel));
+            if let Some(j) = target {
+                let (tf2, tf3) = (seg[j].f2, seg[j].f3);
+                let k = class_coart(code) * nat;
+                let s = &mut seg[i];
+                s.f2 += k * (tf2 - s.f2);
+                s.f3 += 0.5 * k * (tf3 - s.f3);
+            }
+        } else if seg[i].vowel && !seg[i].stressed && !seg[i].long {
+            // painottoman lyhyen vokaalin reduktio kohti neutraalia
+            let k = 0.15 * nat;
+            let s = &mut seg[i];
+            s.f1 += k * (500.0 - s.f1);
+            s.f2 += k * (1500.0 - s.f2);
+        }
+    }
+}
