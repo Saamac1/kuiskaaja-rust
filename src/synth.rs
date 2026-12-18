@@ -29,6 +29,22 @@ const BREATH_LP_HZ: f32 = 6000.0;
 const BREATH_LP_OCT: f32 = 3.0;
 /// Alipäästetyn kohinan tasokorjauksen yläraja.
 const BREATH_LP_COMP: f32 = 2.5;
+/// Laulun vibrato: taajuus (Hz), syvyys (osuus F0:sta), alkuviive ja voimistumisaika (s).
+const VIBRATO_HZ: f32 = 5.5;
+const VIBRATO_DEPTH: f32 = 0.03;
+const VIBRATO_DELAY: f32 = 0.18;
+const VIBRATO_RAMP: f32 = 0.30;
+/// Laulussa F1 pidetään vähintään tämän verran perussävelen yläpuolella (korkeat nuotit).
+const SING_F1_OVER_F0: f32 = 1.15;
+/// Laulajan formantti: korostus ~3 kHz:n kohdalla (F3–F5 kasautuvat), keskitaajuus (Hz,
+/// kerrotaan äänen formanttiskaalalla), kaistanleveys (Hz) ja lisävahvistus huipussa (1,5 ≈ +8 dB).
+const SINGER_FORMANT_HZ: f32 = 3000.0;
+const SINGER_FORMANT_BW: f32 = 600.0;
+const SINGER_FORMANT_GAIN: f32 = 1.5;
+/// Laulun sävelliu'un aikavakio (s): sävel liukuu nuotista toiseen vokaalin alussa.
+const SING_GLIDE_TAU: f32 = 0.06;
+/// Kuiskattu laulu: sävel näkyy formanttisiirtona suhteessa tähän (Hz), enintään ±12 puolisäveltä.
+const WHISPER_SING_REF_HZ: f32 = 220.0;
 /// Nauravan puheen sykkeen taajuus (Hz).
 const LAUGH_HZ: f32 = 4.5;
 /// Prosodian vaihdon tasoitus (s).
@@ -149,9 +165,13 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
     let mut kf_seg = 0usize;
     let ka = smooth_k(0.004, fs); // amplitudit ~4 ms
     let kp = smooth_k(0.040, fs); // F0 ~40 ms
+    let kp_sing = smooth_k(SING_GLIDE_TAU, fs);
+    let mut sfb = Bpf::default(); // laulajan formantti
+    sfb.set(SINGER_FORMANT_HZ * v.fscale, SINGER_FORMANT_BW, fs);
     let kpr = smooth_k(PROSODY_TAU, fs);
     let mut sp = Smooth::new(&first.pro);
     let mut sst = first.st_off;
+    let (mut vib_span, mut vib_start) = (usize::MAX, 0usize);
 
     let (mut r1, mut r2, mut r3, mut r4) = (Reso::default(), Reso::default(), Reso::default(), Reso::default());
     let mut fb = Bpf::default();
@@ -167,6 +187,8 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
     for n in 0..total {
         let s = seg.get(si);
         let nf = n as f32;
+        let note = s.map_or(0.0, |s| s.note_hz);
+        let singing = note > 0.0;
         let sent = &sents[s.map_or(sents.len() - 1, |s| s.sentence)];
         let (mut t_av, mut t_asp, mut t_af, mut t_f0m) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         if let Some(s) = s {
@@ -234,7 +256,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let tsec = nf / fs;
         f0t *= 1.0 + nat * 0.015 * ((2.0 * PI * 0.7 * tsec).sin() + 0.6 * (2.0 * PI * 1.9 * tsec + 1.0).sin());
         let mut cw = 0.0f32; // narinan voimakkuus 0..1
-        if !sent.question {
+        if !sent.question && !singing {
             let cr = (nf - (sent.voiced_end - fs * 0.18)) / (fs * 0.18);
             if cr > 0.0 {
                 cw = nat * cr.min(1.0);
@@ -244,18 +266,36 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         f0t *= ((sp.pitch_st + sst) / 12.0).exp2();
         // prosodian vapina värisyttää myös säveltä (pelko); äänen oma vapina vain voimakkuutta
         f0t *= 1.0 + TREMOLO_F0 * sp.tremolo * (2.0 * PI * 5.5 * nf / fs).sin();
-        sf0 += kp * (f0t - sf0);
+        if singing {
+            // laulu: nuotin sävel intonaation sijaan, viiveellä voimistuva vibrato
+            let span = s.map_or(usize::MAX, |s| s.span);
+            if span != vib_span {
+                (vib_span, vib_start) = (span, n);
+            }
+            let tn = (n - vib_start) as f32 / fs;
+            let depth = VIBRATO_DEPTH * ((tn - VIBRATO_DELAY) / VIBRATO_RAMP).clamp(0.0, 1.0);
+            f0t = note * (1.0 + depth * (2.0 * PI * VIBRATO_HZ * tsec).sin());
+        }
+        sf0 += if singing { kp_sing } else { kp } * (f0t - sf0);
 
         // resonaattorikertoimet harvemmin
         if n % 16 == 0 {
             let mut fsc = v.fscale;
             if v.whisper {
-                fsc *= ((sp.pitch_st + sst) * WHISPER_PITCH_FORMANT / 12.0).exp2();
+                let mut st = sp.pitch_st + sst;
+                if singing {
+                    st += (12.0 * (sf0 / WHISPER_SING_REF_HZ).log2()).clamp(-12.0, 12.0);
+                }
+                fsc *= (st * WHISPER_PITCH_FORMANT / 12.0).exp2();
             }
             let bw = v.bwmul * (1.0 - 0.15 * tension);
             // hymy: huulten levitys nostaa formantteja (eniten F2)
             let sm = sp.smile;
-            r1.set(sf1 * fsc * (1.0 + 0.03 * sm) + wf1, 70.0 * bw * sbw1 * wbw, fs);
+            let mut f1 = sf1 * fsc * (1.0 + 0.03 * sm) + wf1;
+            if singing && !v.whisper {
+                f1 = f1.max(sf0 * SING_F1_OVER_F0);
+            }
+            r1.set(f1, 70.0 * bw * sbw1 * wbw, fs);
             r2.set(sf2 * fsc * (1.0 + 0.08 * sm), 100.0 * bw, fs);
             r3.set(sf3 * fsc * (1.0 + 0.05 * sm), 150.0 * bw, fs);
             r4.set(3500.0 * fsc, 250.0 * bw, fs);
@@ -321,6 +361,9 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let e = y + pe * (y - pre_y1); // kirkastus
         pre_y1 = y;
         y = e;
+        if singing && !v.whisper {
+            y += SINGER_FORMANT_GAIN * sfb.run(y);
+        }
 
         y += saf * FRIC_GAIN * fb.run(rng.next());
 

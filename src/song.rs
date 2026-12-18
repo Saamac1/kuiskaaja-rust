@@ -1,0 +1,174 @@
+//! Laulu: tavut nuotteina. Tavut kulkevat puheen putken läpi (äänteet, koartikulaatio,
+//! painotus), minkä jälkeen vokaalit venytetään nuotin mittaisiksi ja konsonantit
+//! sijoitetaan juuri ennen iskua. Sävel tulee nuotista ja liukuu nuotista toiseen vokaalin
+//! alussa; synteesi lisää vibraton ja laulajan formantin.
+
+use crate::phonemes::{is_pause, SP};
+use crate::segs::{self, Seg};
+use crate::{check_rate, expand_numbers, loudness, synth, text, Prosody, Voice, TARGET_LUFS};
+
+/// Laulettava tavu tai tauko.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Note<'a> {
+    /// Tavun teksti. Välilyönti alussa aloittaa uuden sanan (sanan ensitavu painottuu).
+    /// Peräkkäiset tavut ilman välilyöntiä ovat samaa sanaa: `"tu"`, `"pak"`.
+    pub text: &'a str,
+    /// Sävel MIDI-numerona (60 = C4, 69 = A4 = 440 Hz), murto-osat sallittuja; `None` = tauko.
+    pub pitch: Option<f32>,
+    /// Kesto iskuina.
+    pub beats: f32,
+}
+
+impl<'a> Note<'a> {
+    pub fn new(text: &'a str, pitch: f32, beats: f32) -> Self {
+        Note { text, pitch: Some(pitch), beats }
+    }
+
+    pub fn rest(beats: f32) -> Self {
+        Note { text: "", pitch: None, beats }
+    }
+}
+
+/// MIDI-nuotin taajuus (Hz).
+pub fn midi_hz(midi: f32) -> f32 {
+    440.0 * ((midi - 69.0) / 12.0).exp2()
+}
+
+/// Lyhin vokaali (s), vaikka nuotti olisi konsonanteille liian lyhyt.
+const MIN_VOWEL_S: f32 = 0.04;
+
+/// Renderöi laulun liukulukunäytteiksi; `tempo_bpm` on iskua minuutissa (20..400).
+/// Taso normalisoidaan kuten puheessa ([`TARGET_LUFS`]). Kuiskaavat äänet kuiskaavat
+/// laulun: rytmi säilyy ja sävel kuuluu vain pienenä formanttisiirtona.
+///
+/// # Panics
+/// Jos `sample_rate` ei ole tuetulla välillä.
+pub fn render_song(notes: &[Note<'_>], tempo_bpm: f32, voice: &Voice, sample_rate: u32) -> Vec<f32> {
+    check_rate(sample_rate);
+    let fs = sample_rate as f32;
+    let tempo = if tempo_bpm.is_finite() { tempo_bpm.clamp(20.0, 400.0) } else { 100.0 };
+    let beat = 60.0 / tempo * fs;
+
+    let mut raw = text::Raw::default();
+    for (k, n) in notes.iter().enumerate() {
+        if n.pitch.is_some() {
+            raw.append(&expand_numbers(n.text), k);
+        }
+    }
+    let toks = text::to_toks(&raw);
+    let prosody = vec![Prosody::NEUTRAL; notes.len().max(1)];
+    // legato: sanavälit pois, rytmin hoitavat nuotit
+    let built: Vec<Seg> = segs::build(&toks, &prosody, voice, fs).into_iter().filter(|s| !is_pause(s.code)).collect();
+    let seg = arrange(&built, notes, beat, fs);
+    let mut out = synth::synthesize(&seg, voice, fs);
+    loudness::normalize_with_gain(&mut out.samples, &out.gain, sample_rate, TARGET_LUFS);
+    out.samples
+}
+
+/// Nuotin osat: alkukonsonantit (ennen iskua), vokaalit (venyvät) ja muut (kiinteät).
+#[derive(Default, Clone)]
+struct Parts {
+    segs: Vec<Seg>,
+    onset: usize,
+    fixed: usize,
+    vowels: usize,
+}
+
+fn arrange(built: &[Seg], notes: &[Note<'_>], beat: f32, fs: f32) -> Vec<Seg> {
+    let mut parts = vec![Parts::default(); notes.len()];
+    for s in built {
+        if let Some(p) = parts.get_mut(s.span) {
+            p.segs.push(*s);
+        }
+    }
+    // legato: alkukonsonantit pysyvät edellisen nuotin sävelessä ja sävel liukuu uuteen
+    // vokaalin alussa (tauon jälkeen nuotti alkaa suoraan omasta sävelestään)
+    let mut prev_hz = 0.0;
+    for (p, n) in parts.iter_mut().zip(notes) {
+        let hz = n.pitch.map_or(0.0, midi_hz);
+        let first_vowel = p.segs.iter().position(|s| s.vowel).unwrap_or(p.segs.len());
+        for (i, s) in p.segs.iter_mut().enumerate() {
+            s.note_hz = if i < first_vowel && prev_hz > 0.0 { prev_hz } else { hz };
+            if i < first_vowel {
+                p.onset += s.len;
+            } else if s.vowel {
+                p.vowels += s.len;
+            } else {
+                p.fixed += s.len;
+            }
+        }
+        prev_hz = hz;
+    }
+
+    let min_vowel = (MIN_VOWEL_S * fs) as usize;
+    let mut out: Vec<Seg> = Vec::with_capacity(built.len() + notes.len());
+    for k in 0..notes.len() {
+        let dur = (notes[k].beats.max(0.0) * beat) as usize;
+        // seuraavan nuotin alkukonsonantit soivat ennen sen iskua, siis tämän nuotin ajalla
+        let next_onset = parts.get(k + 1).map_or(0, |p| p.onset);
+        let next_hz = notes[k + 1..].iter().find_map(|n| n.pitch).map_or(0.0, midi_hz);
+        if notes[k].pitch.is_none() || parts[k].segs.is_empty() {
+            let mut rest = Seg { code: SP, len: dur.saturating_sub(next_onset), note_hz: next_hz, span: k, ..Default::default() };
+            if let Some(l) = out.last() {
+                (rest.f1, rest.f2, rest.f3, rest.sentence) = (l.f1, l.f2, l.f3, l.sentence);
+            } else {
+                (rest.f1, rest.f2, rest.f3) = (500.0, 1500.0, 2500.0);
+            }
+            rest.tau = 0.02;
+            out.push(rest);
+            continue;
+        }
+        let p = &parts[k];
+        let target = dur.saturating_sub(p.fixed + next_onset).max(min_vowel * p.segs.iter().filter(|s| s.vowel).count());
+        let scale = if p.vowels > 0 { target as f32 / p.vowels as f32 } else { 1.0 };
+        for s in &p.segs {
+            let mut s = *s;
+            if s.vowel {
+                s.len = (s.len as f32 * scale) as usize;
+            }
+            out.push(s);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn midi() {
+        assert_eq!(midi_hz(69.0), 440.0);
+        assert!((midi_hz(60.0) - 261.63).abs() < 0.01);
+    }
+
+    fn notes() -> Vec<Note<'static>> {
+        vec![Note::new("Tuu", 60.0, 1.0), Note::new(" tuu", 62.0, 1.0), Note::rest(1.0), Note::new(" laa", 64.0, 2.0)]
+    }
+
+    #[test]
+    fn timing_follows_beats() {
+        let v = Voice::by_name("mies").unwrap();
+        let fs = 16000;
+        let parts = {
+            let mut raw = text::Raw::default();
+            for (k, n) in notes().iter().enumerate() {
+                if n.pitch.is_some() {
+                    raw.append(n.text, k);
+                }
+            }
+            let t = text::to_toks(&raw);
+            let built: Vec<Seg> = segs::build(&t, &[Prosody::NEUTRAL; 4], &v, fs as f32)
+                .into_iter()
+                .filter(|s| !is_pause(s.code))
+                .collect();
+            arrange(&built, &notes(), 0.5 * fs as f32, fs as f32)
+        };
+        // 5 iskua à 0,5 s; ensimmäisen tavun alkukonsonantti soi ennen ensimmäistä iskua
+        let total: usize = parts.iter().map(|s| s.len).sum();
+        let onset: usize = parts.iter().take_while(|s| !s.vowel).map(|s| s.len).sum();
+        let expect = (5.0 * 0.5 * fs as f32) as usize + onset;
+        assert!(total.abs_diff(expect) < fs as usize / 100, "{total} vs {expect}");
+        assert!(parts.iter().any(|s| s.code == SP && s.len > fs as usize / 4), "tauko puuttuu");
+    }
+}

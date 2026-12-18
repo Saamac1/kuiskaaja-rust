@@ -137,6 +137,10 @@ pub struct Seg {
     pub burst: bool,
     /// sävelsiirto puolisävelinä (venytyksen sanoittainen lasku), tasoitetaan synteesissä
     pub st_off: f32,
+    /// minkä spanin (laulussa nuotin) tokenista segmentti tuli
+    pub span: usize,
+    /// laulun sävel (Hz); 0 = puhetta, intonaatio lasketaan synteesissä
+    pub note_hz: f32,
 }
 
 /// Äänneluokan siirtymäaika (s): kuinka nopeasti formantit liikkuvat.
@@ -203,7 +207,7 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
         let mut pro = prosody[t[i].span];
         if is_event(t[i].code) {
             let ms = fs / 1000.0 / (v.speed * pro.rate);
-            let base = Seg { code: SP, sentence: info[i].sentence, pro, ..Default::default() };
+            let base = Seg { code: SP, sentence: info[i].sentence, pro, span: t[i].span, ..Default::default() };
             if t[i].code == LAUGH {
                 push_laugh(&mut seg, base, ms);
             } else if t[i].code == SIGH {
@@ -238,6 +242,7 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
             long: t[i].long,
             sentence: info[i].sentence,
             pro,
+            span: t[i].span,
             ..Default::default()
         };
         if pro.drag > 0.0 {

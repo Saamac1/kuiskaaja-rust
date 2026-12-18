@@ -32,6 +32,7 @@ mod numbers;
 mod phonemes;
 mod prosody;
 mod segs;
+mod song;
 mod synth;
 mod text;
 mod voice;
@@ -40,6 +41,7 @@ pub mod wav;
 pub use loudness::{loudness_lufs, normalize, LIMIT_CEILING};
 pub use numbers::expand_numbers;
 pub use prosody::{Prosody, Span};
+pub use song::{midi_hz, render_song, Note};
 pub use voice::{Voice, VOICES};
 
 /// Pienin ja suurin tuettu näytetaajuus (Hz).
@@ -73,10 +75,7 @@ pub fn render(text: &str, voice: &Voice, sample_rate: u32) -> Vec<f32> {
 /// # Panics
 /// Jos `sample_rate` ei ole välillä [`MIN_SAMPLE_RATE`]..=[`MAX_SAMPLE_RATE`].
 pub fn render_spans(spans: &[Span<'_>], voice: &Voice, sample_rate: u32) -> Vec<f32> {
-    assert!(
-        (MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate),
-        "näytetaajuuden pitää olla {MIN_SAMPLE_RATE}..={MAX_SAMPLE_RATE} Hz, oli {sample_rate}"
-    );
+    check_rate(sample_rate);
     let mut raw = text::Raw::default();
     for (k, sp) in spans.iter().enumerate() {
         raw.append(&expand_numbers(sp.text), k);
@@ -87,6 +86,18 @@ pub fn render_spans(spans: &[Span<'_>], voice: &Voice, sample_rate: u32) -> Vec<
     let mut out = synth::synthesize(&segs, voice, sample_rate as f32);
     loudness::normalize_with_gain(&mut out.samples, &out.gain, sample_rate, TARGET_LUFS);
     out.samples
+}
+
+fn check_rate(sample_rate: u32) {
+    assert!(
+        (MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate),
+        "näytetaajuuden pitää olla {MIN_SAMPLE_RATE}..={MAX_SAMPLE_RATE} Hz, oli {sample_rate}"
+    );
+}
+
+/// Renderöi laulun 16-bittisiksi mononäytteiksi. Ks. [`render_song`].
+pub fn sing(notes: &[Note<'_>], tempo_bpm: f32, voice: &Voice, sample_rate: u32) -> Vec<i16> {
+    to_i16(render_song(notes, tempo_bpm, voice, sample_rate))
 }
 
 /// Renderöi tekstin 16-bittisiksi mononäytteiksi. Ks. [`render`].

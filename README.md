@@ -33,6 +33,22 @@ ja hyppivä ja alkaa ja päättyy nauruun. Vihassa monitavuisen sanan alku on ko
 loppu matalalla ("Ä-lä"). Ääntelyt voi kirjoittaa myös itse: `[nauru]`/`[laugh]` ja
 `[huokaus]`/`[sigh]`. Alle 0,5:n voimakkuudella tunne ei lisää ääntelyjä.
 
+### Laulu
+
+```sh
+puhu -v nainen "[laulu tempo=90] Tuu(C4) tuu(D4) tu(E4)pak(E4) ka(D4)rul(C4) laa(C4:2) [/laulu]"
+puhu -v mies "Kuunnelkaa. [laulu tempo=90 transpose=-12] Tuu(C4) tuu(D4) laa(C4:2) (-:1) [/laulu] Kiitos!"
+```
+
+Tavun perään suluissa sävel (C–H/B, `#`/`b`, oktaavi; C4 = keski-C) ja valinnainen kesto
+iskuina (`:2`, `:0.5`, `:1/2`, oletus 1). `(-)` on tauko. Välilyönti tavun edessä aloittaa uuden
+sanan. Otsakkeessa `tempo=` (iskua minuutissa) ja `transpose=` (puolisäveliä, esim. −12 miesäänelle).
+Vokaalit venyvät nuotin mittaisiksi, konsonantit soivat juuri ennen iskua ja sävel liukuu
+nuotista toiseen vokaalin alussa (legato). Pitkissä nuoteissa on vibrato, laulajan formantti
+korostaa ~3 kHz:n aluetta ja korkeilla nuoteilla F1 nousee perussävelen yläpuolelle. Kuiskaavat äänet kuiskaavat
+laulun rytmissä; sävel kuuluu niissä pienenä formanttisiirtona. Kirjastossa: `kuiskaaja::sing`
+ja `render_song` `Note`-listalla.
+
 Tunnetaulukko (`src/emotion.rs`) on kokeellinen ja kuuluu `puhu`-komentoon, ei kirjastoon:
 kirjasto ei tiedä tunteista mitään. Varsinainen tunnekirjasto tulee ylemmälle tasolle
 (moottoriin), joka kääntää tunteen kirjaston prosodiasäätimiksi (`Prosody`).
@@ -104,6 +120,8 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 | `src/loudness.rs` | äänekkyysmittari (LUFS), tasonormalisointi, pehmeä rajoitin |
 | `src/wav.rs` | WAV-kirjoitus |
 | `src/main.rs` | `puhu`-komento |
+| `src/song.rs` | laulu: nuotit tavuille, vokaalien venytys, ajoitus |
+| `src/song_tag.rs` | `[laulu]`-tagin jäsennys (`puhu`-komennon osa) |
 | `src/emotion.rs` | kokeellinen tunnetaulukko ja tagien jäsennys (`puhu`-komennon osa) |
 
 Yksittäinen neutraali lause on synteesiltään bitilleen sama kuin C-versiossa

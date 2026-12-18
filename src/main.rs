@@ -1,19 +1,26 @@
 //! puhu [-v ääni] [-e tunne] [-n luonnollisuus] [-w tiedosto.wav] [-r näytetaajuus] [-l] "teksti"
 //!
 //! Ilman -w:tä puhe soitetaan macOS:n afplay-komennolla väliaikaisen WAV-tiedoston kautta.
-//! Tekstissä voi olla tunnetageja, esim. "Olen vartija. [emotion: anger]Älä tule lähemmäksi!"
+//! Tekstissä voi olla tunnetageja, esim. "Olen vartija. [emotion: anger]Älä tule lähemmäksi!",
+//! ja laulua: "[laulu tempo=90] Tuu(C4) tuu(D4) tu(E4)pak(E4) ka(D4)rul(C4) laa(C4:2) [/laulu]".
 
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use kuiskaaja::{Prosody, Span, Voice, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
+use kuiskaaja::{Note, Prosody, Span, Voice, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
 mod emotion;
+mod song_tag;
+
+/// Puhe- ja lauluosien väliin jätettävä hiljaisuus (s).
+const PART_GAP_S: f32 = 0.25;
 
 const USAGE: &str = "käyttö: puhu [-v ääni] [-e \"tunne [voimakkuus]\"] [-n luonnollisuus 0..1] [-w tiedosto.wav] [-r näytetaajuus] [-l] \"teksti\"
-  tunnetagit tekstissä: [emotion: anger], [emotion: anger 0.6], [/emotion]   (suomeksi [tunne: viha])";
+  tunnetagit tekstissä: [emotion: anger], [emotion: anger 0.6], [/emotion]   (suomeksi [tunne: viha])
+  ääntelyt: [nauru], [huokaus]
+  laulu: [laulu tempo=90 transpose=0] Tuu(C4) tuu(D4) tu(E4)pak(E4) laa(C4:2) (-:1) [/laulu]";
 
 struct Args {
     voice: String,
@@ -105,12 +112,36 @@ fn run() -> Result<(), String> {
         Some(spec) => emotion::lookup(spec, voice.whisper)?,
         None => Prosody::NEUTRAL,
     };
-    let parsed = emotion::parse(&a.text, base, voice.whisper);
-    for w in &parsed.warnings {
+    let (parts, warnings) = song_tag::split(&a.text);
+    for w in &warnings {
         eprintln!("varoitus: {w}");
     }
-    let spans: Vec<Span> = parsed.spans.iter().map(|(t, p)| Span::new(t, *p)).collect();
-    let samples = kuiskaaja::say_spans(&spans, &voice, a.rate);
+    let gap = vec![0i16; (PART_GAP_S * a.rate as f32) as usize];
+    let mut samples: Vec<i16> = Vec::new();
+    for part in &parts {
+        let x = match part {
+            song_tag::Part::Speech(text) => {
+                let parsed = emotion::parse(text, base, voice.whisper);
+                for w in &parsed.warnings {
+                    eprintln!("varoitus: {w}");
+                }
+                let spans: Vec<Span> = parsed.spans.iter().map(|(t, p)| Span::new(t, *p)).collect();
+                kuiskaaja::say_spans(&spans, &voice, a.rate)
+            }
+            song_tag::Part::Song { tempo, notes } => {
+                let notes: Vec<Note> =
+                    notes.iter().map(|n| Note { text: &n.text, pitch: n.pitch, beats: n.beats }).collect();
+                kuiskaaja::sing(&notes, *tempo, &voice, a.rate)
+            }
+        };
+        if x.is_empty() {
+            continue;
+        }
+        if !samples.is_empty() {
+            samples.extend_from_slice(&gap);
+        }
+        samples.extend(x);
+    }
     match &a.wav {
         Some(path) => write_wav(path, &samples, a.rate),
         None => play(&samples, a.rate),
