@@ -9,9 +9,10 @@ use crate::voice::Voice;
 const EXCL_ACCENT: f32 = 0.5;
 /// Staccaton sanaväliin lisäämä tauko (ms) täydellä voimakkuudella.
 const STACCATO_GAP_MS: f32 = 220.0;
-/// Staccaton sanan loppuvokaalin pidennys ja sävelen lasku täydellä voimakkuudella.
+/// Staccaton sanan loppuvokaalin pidennys ja sävelen lasku (puolisäveliä) täydellä
+/// voimakkuudella: monitavuisen sanan alku on korkealla, loppu matalalla ("Ä-lä").
 const STACCATO_FINAL_LEN: f32 = 0.25;
-const STACCATO_FINAL_FALL: f32 = 0.10;
+const STACCATO_FINAL_FALL_ST: f32 = 4.0;
 
 /// Hätäisyys: sanakohtaisen tempon vaihtelu (±); sanavälit kutistuvat, sanat juoksevat yhteen.
 const HESITATE_TEMPO: f32 = 0.25;
@@ -39,12 +40,15 @@ fn hash01(x: u32) -> f32 {
 /// Nauru: henkäys + lyhyt vokaali muutaman kerran (~5 Hz), sävel ja voimakkuus laskevat.
 fn push_laugh(seg: &mut Vec<Seg>, base: Seg, ms: f32) {
     const PULSES: usize = 5;
+    // kevyt, korkea ja kirkas nauru ("helinä"): e-vokaali, korkea alku
     let a = ph::find(b'a').expect("a");
+    let e = ph::find(b'e').expect("e");
     let h = ph::find(b'h').expect("h");
     for k in 0..PULSES {
         let amp = 1.0 - 0.12 * k as f32;
-        let fm = (a.f1 + 50.0, a.f2, a.f3);
-        let mut hs = Seg { code: b'h', asp: h.asp * 1.5 * amp, len: samples(75.0, ms), ..base };
+        // a:n ja e:n välimaasto: avoin mutta kirkas
+        let fm = (0.5 * (a.f1 + e.f1), 0.5 * (a.f2 + e.f2), 0.5 * (a.f3 + e.f3));
+        let mut hs = Seg { code: b'h', asp: h.asp * 1.4 * amp, len: samples(65.0, ms), ..base };
         (hs.f1, hs.f2, hs.f3) = fm;
         seg.push(hs);
         let last = k + 1 == PULSES;
@@ -53,9 +57,9 @@ fn push_laugh(seg: &mut Vec<Seg>, base: Seg, ms: f32) {
             vowel: true,
             stressed: true,
             av: a.av * 0.85 * amp,
-            asp: 0.22 * amp, // henkäisevä
-            f0mul: 0.55 - 0.065 * k as f32,
-            len: samples(if last { 150.0 } else { 105.0 }, ms),
+            asp: 0.18 * amp, // henkäisevä
+            f0mul: 0.80 - 0.07 * k as f32,
+            len: samples(if last { 140.0 } else { 95.0 }, ms),
             ..base
         };
         (vs.f1, vs.f2, vs.f3) = fm;
@@ -302,7 +306,9 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32) -> Vec<Seg> {
             if pro.staccato > 0.0 && word_final_vowel(t, i) {
                 // jokainen sana päättyy kuin oma lausahduksensa
                 dm *= 1.0 + STACCATO_FINAL_LEN * pro.staccato;
-                s.f0mul -= STACCATO_FINAL_FALL * pro.staccato;
+                if info[i].syl > 0 {
+                    s.st_off -= STACCATO_FINAL_FALL_ST * pro.staccato;
+                }
             }
             if pro.drag > 0.0 && word_final_vowel(t, i) {
                 dm *= 1.0 + DRAG_FINAL_LEN * pro.drag;

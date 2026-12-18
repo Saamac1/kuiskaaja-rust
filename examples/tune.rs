@@ -5,7 +5,7 @@
 //! cargo run --release --example tune -- report                      # nykyinen taulukko vs tavoitteet
 //! cargo run --release --example tune -- sweep tension -1 0 1         # yhden säätimen vaikutus
 //! cargo run --release --example tune -- tune [tunne]                # hae arvot, tulosta taulukko
-//! cargo run --release --example tune -- ablate sadness              # säädinten vaikutus yksitellen
+//! cargo run --release --example tune -- ablate threat               # säädinten vaikutus yksitellen
 //! cargo run --release --example tune -- calibrate                   # äänikohtaiset tension_up/down
 //! ```
 //!
@@ -63,14 +63,13 @@ const TARGETS: &[Target] = &[
     // Tavoitteet on mitattu korvakuulolta hyväksytyistä tunteista (2026-12-18), jotta haku ei
     // vedä niitä takaisin. NaN = ei tavoitetta: rytmisäätimet muuttavat piirrettä tarkoituksella
     // (vihan staccato tauottaa sanat ja laskee sananloput, pelon hätäisyys kutistaa sanavälit).
-    // Surun kirkkaus on poikkeus: soinnillinen suru mittautuu henkäisykohinan takia kirkkaammaksi
-    // (+1,3 dB), joten tavoitteeksi jää kirjallisuuden mukainen tummuminen.
+    // Uhan kirkkaustavoite on kirjallisuuden mukainen tummuminen (−3,5 dB).
     //                       artik. tauot  LUFS  alpha  dynam  F0    F0-väli
     Target { name: "anger",   d: [-0.12, f32::NAN, 5.0, 5.0,  1.5,  4.0,  f32::NAN],
              bounds: &[("breath", 0.0, 0.05), ("tension", 0.3, 1.0), ("accent", 0.2, 1.5)] },
     Target { name: "fear",    d: [-0.22, f32::NAN, 1.0, 3.0,  0.3,  6.0,  0.30],
              bounds: &[("tension", 0.0, 1.0)] },
-    Target { name: "sadness", d: [ 0.55,  1.90, -5.0, -3.5, -0.9, -5.0, -1.00],
+    Target { name: "threat",  d: [ 0.55,  1.90, -5.0, -3.5, -0.9, -5.0, -1.00],
              bounds: &[("accent", -1.0, 0.0), ("tension", -1.0, 0.0)] },
     Target { name: "joy",     d: [-0.08, -0.10,  3.0,  3.0,  0.5,  5.5,  0.75],
              bounds: &[("accent", 0.0, 1.5)] },
@@ -309,7 +308,7 @@ fn report_or_tune(tune: bool) {
 }
 
 /// Äänikohtaiset jännittyneisyyden kertoimet: jokaiselle äänelle haetaan `tension_up`
-/// (viha, pelko, ilo) ja `tension_down` (suru), joilla tunteiden kirkkausmuutos (alpha) on sama
+/// (viha, pelko, ilo) ja `tension_down` (uhka), joilla tunteiden kirkkausmuutos (alpha) on sama
 /// kuin luokan (soinnilliset/kuiskaavat) keskiarvo kertoimella 1.
 fn calibrate() {
     const ALPHA: usize = 3;
@@ -333,7 +332,7 @@ fn calibrate() {
     let mut spread = vec![(Vec::new(), Vec::new()); emotions.len()];
     for v0 in kuiskaaja::VOICES {
         let v = unit(*v0);
-        // suunnat ovat riippumattomia: ylös haetaan viha/pelko/ilo, alas suru
+        // suunnat ovat riippumattomia: ylös haetaan viha/pelko/ilo, alas uhka
         let mut best = (1.0f32, 1.0f32);
         for (dir_up, sel) in [(true, true), (false, false)] {
             let chosen: Vec<_> = emotions.iter().filter(|e| (e.prosody(v.whisper).tension >= 0.0) == sel).collect();

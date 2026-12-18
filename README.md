@@ -25,11 +25,12 @@ Valinnat: `-v ääni`, `-e "tunne [voimakkuus 0..1]"` (koko tekstin tunne), `-n 
 Tekstissä voi olla tunnetageja: `[emotion: anger]`, `[emotion: anger 0.6]` (voimakkuus),
 `[emotion: neutral]` tai `[/emotion]` palauttaa neutraaliin. Suomeksi `[tunne: viha]`.
 Tagi on voimassa seuraavaan tunnetagiin asti. Tunteet: `neutral`, `anger`/`viha`,
-`fear`/`pelko`, `sadness`/`suru`, `joy`/`ilo`.
+`fear`/`pelko`, `threat`/`uhka`, `joy`/`ilo`.
 
 Tunteilla on oma rytminsä: viha erottelee sanat ("Älä. Tule. Lähemmäksi."), pelko on hätäinen
-ja vapiseva (sanat juoksevat yhteen), suru hidas ja venyvä ja vajoaa joka sanalla matalammalle, ilo hymyilevä
-ja hyppivä ja päättyy nauruun. Ääntelyt voi kirjoittaa myös itse: `[nauru]`/`[laugh]` ja
+ja vapiseva (sanat juoksevat yhteen), uhka hidas ja venyvä ja vajoaa joka sanalla matalammalle, ilo hymyilevä
+ja hyppivä ja alkaa ja päättyy nauruun. Vihassa monitavuisen sanan alku on korkealla ja
+loppu matalalla ("Ä-lä"). Ääntelyt voi kirjoittaa myös itse: `[nauru]`/`[laugh]` ja
 `[huokaus]`/`[sigh]`. Alle 0,5:n voimakkuudella tunne ei lisää ääntelyjä.
 
 Tunnetaulukko (`src/emotion.rs`) on kokeellinen ja kuuluu `puhu`-komentoon, ei kirjastoon:
