@@ -121,6 +121,7 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 | `src/wav.rs` | WAV-kirjoitus |
 | `src/main.rs` | `puhu`-komento |
 | `src/song.rs` | laulu: nuotit tavuille, vokaalien venytys, ajoitus |
+| `examples/choir.rs` | kuoro: `[laulu]`-stemmat usealla äänellä yhteen miksattuna |
 | `src/song_tag.rs` | `[laulu]`-tagin jäsennys (`puhu`-komennon osa) |
 | `src/emotion.rs` | kokeellinen tunnetaulukko ja tagien jäsennys (`puhu`-komennon osa) |
 

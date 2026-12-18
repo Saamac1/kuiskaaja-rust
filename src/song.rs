@@ -34,6 +34,10 @@ pub fn midi_hz(midi: f32) -> f32 {
     440.0 * ((midi - 69.0) / 12.0).exp2()
 }
 
+/// Ensimmäinen isku osuu aina tähän kohtaan (s), jotta eri äänten ja stemmojen laulut
+/// pysyvät tahdissa, vaikka ensimmäisen tavun alkukonsonantit olisivat eripituisia.
+pub const SONG_LEAD_IN_S: f32 = 0.25;
+
 /// Lyhin vokaali (s), vaikka nuotti olisi konsonanteille liian lyhyt.
 const MIN_VOWEL_S: f32 = 0.04;
 
@@ -101,7 +105,21 @@ fn arrange(built: &[Seg], notes: &[Note<'_>], beat: f32, fs: f32) -> Vec<Seg> {
     }
 
     let min_vowel = (MIN_VOWEL_S * fs) as usize;
-    let mut out: Vec<Seg> = Vec::with_capacity(built.len() + notes.len());
+    let mut out: Vec<Seg> = Vec::with_capacity(built.len() + notes.len() + 1);
+    // esiväli: ensimmäinen isku kohtaan SONG_LEAD_IN_S
+    let onset0 = parts.first().map_or(0, |p| p.onset);
+    let first_hz = notes.iter().find_map(|n| n.pitch).map_or(0.0, midi_hz);
+    out.push(Seg {
+        code: SP,
+        len: ((SONG_LEAD_IN_S * fs) as usize).saturating_sub(onset0),
+        note_hz: first_hz,
+        span: usize::MAX,
+        f1: 500.0,
+        f2: 1500.0,
+        f3: 2500.0,
+        tau: 0.02,
+        ..Default::default()
+    });
     for k in 0..notes.len() {
         let dur = (notes[k].beats.max(0.0) * beat) as usize;
         // seuraavan nuotin alkukonsonantit soivat ennen sen iskua, siis tämän nuotin ajalla
@@ -164,10 +182,12 @@ mod tests {
                 .collect();
             arrange(&built, &notes(), 0.5 * fs as f32, fs as f32)
         };
-        // 5 iskua à 0,5 s; ensimmäisen tavun alkukonsonantti soi ennen ensimmäistä iskua
+        // esiväli + 5 iskua à 0,5 s; ensimmäinen vokaali alkaa täsmälleen esivälin kohdalla
         let total: usize = parts.iter().map(|s| s.len).sum();
-        let onset: usize = parts.iter().take_while(|s| !s.vowel).map(|s| s.len).sum();
-        let expect = (5.0 * 0.5 * fs as f32) as usize + onset;
+        let first_vowel: usize = parts.iter().take_while(|s| !s.vowel).map(|s| s.len).sum();
+        let lead = (SONG_LEAD_IN_S * fs as f32) as usize;
+        assert_eq!(first_vowel, lead);
+        let expect = lead + (5.0 * 0.5 * fs as f32) as usize;
         assert!(total.abs_diff(expect) < fs as usize / 100, "{total} vs {expect}");
         assert!(parts.iter().any(|s| s.code == SP && s.len > fs as usize / 4), "tauko puuttuu");
     }
