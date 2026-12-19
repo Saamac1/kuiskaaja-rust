@@ -129,8 +129,19 @@ fn run() -> Result<(), String> {
                 kuiskaaja::say_spans(&spans, &voice, a.rate)
             }
             song_tag::Part::Song { tempo, notes } => {
-                let notes: Vec<Note> =
-                    notes.iter().map(|n| Note { text: &n.text, pitch: n.pitch, beats: n.beats }).collect();
+                let notes: Vec<Note> = notes
+                    .iter()
+                    .map(|n| {
+                        let prosody = match &n.emotion {
+                            Some(spec) => emotion::lookup(spec, voice.whisper).unwrap_or_else(|e| {
+                                eprintln!("varoitus: {e}");
+                                base
+                            }),
+                            None => base,
+                        };
+                        Note { text: &n.text, pitch: n.pitch, beats: n.beats, prosody }
+                    })
+                    .collect();
                 kuiskaaja::sing(&notes, *tempo, &voice, a.rate)
             }
         };

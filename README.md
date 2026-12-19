@@ -43,6 +43,7 @@ puhu -v mies "Kuunnelkaa. [laulu tempo=90 transpose=-12] Tuu(C4) tuu(D4) laa(C4:
 Tavun perään suluissa sävel (C–H/B, `#`/`b`, oktaavi; C4 = keski-C) ja valinnainen kesto
 iskuina (`:2`, `:0.5`, `:1/2`, oletus 1). `(-)` on tauko. Välilyönti tavun edessä aloittaa uuden
 sanan. Otsakkeessa `tempo=` (iskua minuutissa) ja `transpose=` (puolisäveliä, esim. −12 miesäänelle).
+Tunnetagit toimivat laulussa: `[emotion: viha] tip(G4) tap(C4) [/emotion]` huutaa.
 Vokaalit venyvät nuotin mittaisiksi, konsonantit soivat juuri ennen iskua ja sävel liukuu
 nuotista toiseen vokaalin alussa (legato). Pitkissä nuoteissa on vibrato, laulajan formantti
 korostaa ~3 kHz:n aluetta ja korkeilla nuoteilla F1 nousee perussävelen yläpuolelle. Kuiskaavat äänet kuiskaavat

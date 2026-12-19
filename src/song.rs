@@ -17,15 +17,18 @@ pub struct Note<'a> {
     pub pitch: Option<f32>,
     /// Kesto iskuina.
     pub beats: f32,
+    /// Prosodia (esim. huuto): voimakkuus, jännittyneisyys, hengittävyys, vapina ja painot
+    /// vaikuttavat; sävelkorkeus ja tempo tulevat nuoteista.
+    pub prosody: Prosody,
 }
 
 impl<'a> Note<'a> {
     pub fn new(text: &'a str, pitch: f32, beats: f32) -> Self {
-        Note { text, pitch: Some(pitch), beats }
+        Note { text, pitch: Some(pitch), beats, prosody: Prosody::NEUTRAL }
     }
 
     pub fn rest(beats: f32) -> Self {
-        Note { text: "", pitch: None, beats }
+        Note { text: "", pitch: None, beats, prosody: Prosody::NEUTRAL }
     }
 }
 
@@ -60,7 +63,10 @@ pub fn render_song(notes: &[Note<'_>], tempo_bpm: f32, voice: &Voice, sample_rat
         }
     }
     let toks = text::to_toks(&raw);
-    let prosody = vec![Prosody::NEUTRAL; notes.len().max(1)];
+    let mut prosody: Vec<Prosody> = notes.iter().map(|n| n.prosody.clamped()).collect();
+    if prosody.is_empty() {
+        prosody.push(Prosody::NEUTRAL);
+    }
     // legato: sanavälit pois, rytmin hoitavat nuotit
     let built: Vec<Seg> = segs::build(&toks, &prosody, voice, fs).into_iter().filter(|s| !is_pause(s.code)).collect();
     let seg = arrange(&built, notes, beat, fs);

@@ -4,6 +4,7 @@
 //! valinnainen kesto iskuina kaksoispisteen jälkeen (oletus 1; myös `0.5` ja `1/2`).
 //! `(-)` tai `(-:2)` on tauko. Välilyönti tavun edessä aloittaa uuden sanan.
 //! Otsakkeen valinnat: `tempo=` (iskua minuutissa, oletus 100) ja `transpose=` (puolisäveliä).
+//! Tunnetagit toimivat laulun sisällä: `[emotion: viha] tip(G4)` … `[/emotion]`.
 //! Myös englanniksi `[song ...] ... [/song]`.
 
 /// Tekstin osa: puhetta (tunnetageineen) tai laulua.
@@ -13,12 +14,36 @@ pub enum Part {
     Song { tempo: f32, notes: Vec<SongNote> },
 }
 
-/// Tavu, sävel (MIDI, transponoituna; `None` = tauko) ja kesto iskuina.
+/// Tavu, sävel (MIDI, transponoituna; `None` = tauko), kesto iskuina ja voimassa oleva
+/// tunne (tagin arvo, esim. `"viha 0.8"`; kutsuja muuttaa sen prosodiaksi äänen mukaan).
 #[derive(Debug, PartialEq)]
 pub struct SongNote {
     pub text: String,
     pub pitch: Option<f32>,
     pub beats: f32,
+    pub emotion: Option<String>,
+}
+
+/// Poimii tekstistä tunnetagit (päivittää `emotion`) ja palauttaa tekstin ilman niitä.
+fn take_tags(text: &str, emotion: &mut Option<String>, warnings: &mut Vec<String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find(']') else {
+            warnings.push(format!("sulkematon tagi laulussa: '{}'", &rest[open..]));
+            return out;
+        };
+        let tag = rest[open + 1..open + close].trim();
+        rest = &rest[open + close + 1..];
+        match tag.split_once(':') {
+            Some((k, v)) if matches!(k.trim(), "emotion" | "tunne") => *emotion = Some(v.trim().to_string()),
+            _ if matches!(tag, "/emotion" | "/tunne") => *emotion = None,
+            _ => warnings.push(format!("tagi '[{tag}]' ei toimi laulussa")),
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Pilkkoo tekstin puheeksi ja lauluksi. Palauttaa osat ja varoitukset.
@@ -92,13 +117,14 @@ fn parse_header(h: &str, warnings: &mut Vec<String>) -> (f32, f32) {
 
 fn parse_body(body: &str, transpose: f32, warnings: &mut Vec<String>) -> Vec<SongNote> {
     let mut notes = Vec::new();
+    let mut emotion: Option<String> = None;
     let mut rest = body;
     while let Some(open) = rest.find('(') {
         let Some(close) = rest[open..].find(')') else {
             warnings.push(format!("sulkematon nuotti: '{}'", &rest[open..]));
             return notes;
         };
-        let text = &rest[..open];
+        let text = take_tags(&rest[..open], &mut emotion, warnings);
         let spec = rest[open + 1..open + close].trim();
         rest = &rest[open + close + 1..];
         let (pitch_s, beats_s) = spec.split_once(':').unwrap_or((spec, "1"));
@@ -120,7 +146,7 @@ fn parse_body(body: &str, transpose: f32, warnings: &mut Vec<String>) -> Vec<Son
             warnings.push(format!("nuotilta '({spec})' puuttuu tavu"));
             continue;
         }
-        notes.push(SongNote { text: text.to_string(), pitch, beats });
+        notes.push(SongNote { text, pitch, beats, emotion: emotion.clone() });
     }
     if !rest.trim().is_empty() {
         warnings.push(format!("tavu ilman nuottia ohitettiin: '{}'", rest.trim()));
@@ -186,7 +212,7 @@ mod tests {
         let texts: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
         assert_eq!(texts, [" Tuu", " tuu", " tu", "pak", " ka", "rul", " laa", " "]);
         assert_eq!(notes[6].beats, 2.0);
-        assert_eq!(notes[7], SongNote { text: " ".into(), pitch: None, beats: 0.5 });
+        assert_eq!(notes[7], SongNote { text: " ".into(), pitch: None, beats: 0.5, emotion: None });
         assert_eq!(p[2], Part::Speech(" Kiitos.".into()));
     }
 
@@ -197,6 +223,16 @@ mod tests {
         let Part::Song { notes, .. } = &p[0] else { panic!() };
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].pitch, Some(57.0));
+    }
+
+    #[test]
+    fn emotion_inside_song() {
+        let (p, w) = split("[laulu] la(C4) [emotion: viha 0.8] tip(G4)tap(C4) [/emotion] laa(C4) [foo]li(D4)[/laulu]");
+        assert_eq!(w.len(), 1, "{w:?}");
+        let Part::Song { notes, .. } = &p[0] else { panic!() };
+        let e: Vec<Option<&str>> = notes.iter().map(|n| n.emotion.as_deref()).collect();
+        assert_eq!(e, [None, Some("viha 0.8"), Some("viha 0.8"), None, None]);
+        assert_eq!(notes[1].text, "  tip");
     }
 
     #[test]
