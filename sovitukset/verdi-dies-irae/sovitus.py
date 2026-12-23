@@ -88,7 +88,12 @@ def tavut(n,o):
         for k,(d,p) in enumerate(ns):
             cur.append((t,d,p,s if len(ns)==1 else (a+v if k==0 else v[-1]+(c if k==len(ns)-1 else '')),b)); t+=d
         end=t
-    out.append(cur); return out
+    out.append(cur)
+    for q in out:                                          # pitkän sävelen jälkeinen 0,09 s:n tavu ei erotu: alkaa vähän aiemmin
+        for i in range(1,len(q)):
+            (t,d,p,x,b),(t2,d2,p2,x2,b2)=q[i-1],q[i]
+            if d2<=.26 and d>=1.4: q[i-1]=(t,d-.35,p,x,b); q[i]=(t2-.35,d2+.35,p2,x2,b2)
+    return out
 K={(n,o):tavut(n,o) for n in ('Soprano','Alto','Tenor','Bass') for o in (1,2)}
 def saeb(b): return 0 if b<46 else -1 if b<54 else -3 if b<62 else -6 if b<78 else -5
 def saie(q,off=0,g=0): return (T(q[0][0],off),saeb(q[0][4])+g,[(s,p,T(t+d,off)-T(t,off)) for t,d,p,s,_ in q])
