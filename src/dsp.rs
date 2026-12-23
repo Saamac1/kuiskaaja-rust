@@ -87,18 +87,6 @@ impl Rng {
     }
 }
 
-/// Kaistarajoitetun askeleen korjaus hyppäyksen ympärillä; `t` = etäisyys hyppäyksestä näytteinä.
-#[inline]
-pub fn poly_blep(t: f32) -> f32 {
-    if (0.0..1.0).contains(&t) {
-        2.0 * t - t * t - 1.0
-    } else if (-1.0..0.0).contains(&t) {
-        t * t + 2.0 * t + 1.0
-    } else {
-        0.0
-    }
-}
-
 /// Rosenberg-pulssin derivaatta normalisoituna (sulkeutumishuippu -1), x = 0..1 avoin vaihe.
 #[inline]
 pub fn rosenberg_d(x: f32) -> f32 {
