@@ -32,14 +32,20 @@ fn main() {
     let f = |s: &str| s.parse::<f32>().unwrap();
     let mut v = Voice::default();
     let (mut vdb, mut pan, mut cents, mut ms) = (0., 0., 0., 0.);
-    for l in text.lines() {
-        let c: Vec<&str> = l.split('\t').collect();
+    let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    let len = |c: &[&str]| c[3..].iter().map(|q| f(q.split(';').nth(2).unwrap())).sum::<f32>();
+    for (k, c) in rows.iter().enumerate() {
         if c[0] == "V" {
             v = Voice::by_name(c[1]).unwrap(); v.fscale *= f(c[2]); v.breath *= f(c[3]); v.speed *= f(c[4]);
             (vdb, pan, cents, ms) = (f(c[5]), f(c[6]), f(c[7]), f(c[8])); continue;
         }
         let (x, lead) = if c[0] == "S" { (render(c[3], &v, FS), 0.) } else {
-            let n: Vec<Note> = c[3..].iter().map(|q| { let p: Vec<&str> = q.split(';').collect(); Note { text: p[0], pitch: Some(f(p[1]) + cents / 100.), beats: f(p[2]), prosody: Prosody { tension: 0.3, ..Prosody::NEUTRAL } } }).collect();
+            let mut n: Vec<Note> = c[3..].iter().map(|q| { let p: Vec<&str> = q.split(';').collect(); Note { text: p[0], pitch: Some(f(p[1]) + cents / 100.), beats: f(p[2]), prosody: Prosody { tension: 0.3, ..Prosody::NEUTRAL } } }).collect();
+            // viimeinen tavu soi 0,1 s nuotin yli: lyhennetään, jos sama laulaja jatkaa heti
+            if let Some(o) = rows.get(k + 1).filter(|o| o[0] == "P") {
+                let over = (f(c[1]) + len(c) + 0.1 - f(o[1])).clamp(0., 0.1);
+                let e = n.last_mut().unwrap(); e.beats = (e.beats - over).max(0.06);
+            }
             (render_song(&n, 60., &v, FS), 0.25)
         };
         if c[0] == "P" { let w: f32 = c[3..].iter().map(|q| f(q.split(';').nth(2).unwrap())).sum(); let o = x.len() as f32 / FS as f32 - 0.25 - w; if o > 0.13 { eprintln!("ylitys {:.0} ms {} {}", o * 1000., v.name, c[3..].iter().map(|q| q.split(';').next().unwrap()).collect::<String>()); } }

@@ -4,7 +4,7 @@ from lue import tracks,part
 random.seed(7); Q=480; SEC=60/84/2                 # neljäsosa sekunteina (puolinuotti = 84)
 T=tracks()
 P={'luut':(14,127,84),'rebec':(41,112,74),'laatat':(13,74,40),'psalttari':(46,112,30),'dulcimer':(1,54,52),'krummhorn':(72,42,92),'dulciaani':(71,56,56),
-   'busine':(57,56,96),'nakkarat':(48,127,60),'sotarumpu':(117,127,66),'blockwerk':(20,62,64),'teorbi':(33,84,64),'kello':(15,70,64)}
+   'busine':(57,56,96),'nakkarat':(48,127,60),'sotarumpu':(117,84,66),'blockwerk':(20,62,64),'teorbi':(33,84,64),'kello':(15,70,64)}
 ev={}; ch={}
 for i,(n,(p,v,pan)) in enumerate(P.items()):
     c=i if i<9 else i+1; ch[n]=c; ev[n]=[(0,bytes((0xC0|c,p-1))),(0,bytes((0xB0|c,7,v))),(0,bytes((0xB0|c,10,pan)))]

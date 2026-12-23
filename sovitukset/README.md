@@ -13,7 +13,9 @@ Kappaleita, joissa kuiskaaja laulaa ja [midisidious](https://github.com/Saamac1/
 | `o-fortuna` | teksti Codex Buranus, 1200-luku; oma sävellys, ei Orffin |
 | `dies-irae` | Mozart, KV 626; Breitkopf 1877, Mutopia 2014/03/24-364 (Martin Norbäck, CC0) |
 | `paholaisen-trilli` | Tartini, sonaatti g-molli, finaali; viulustemma luettu käsin vanhasta painoksesta, continuo, kuoro, kadenssi ja lopetus omia |
+| `verdi-dies-irae` | Verdi, Messa da Requiem (1874), Dies irae t. 1–91; nuotit haetaan rakennettaessa: [tuomas2/verdi-requiem](https://github.com/tuomas2/verdi-requiem) (CPDL:n editio); lopetus (paluu t. 11–19) oma |
 | `greensleeves` | perinteinen, 1500-luku; oma sovitus (vain soittimet) |
+| `vihreahiha` | Greensleeves laulettuna; suomennos ja keskiaikatyylinen sovitus omia |
 | `vaeltajan-tie` | oma sävellys (vain soittimet) |
 
 `dies-irae/lue.py` lukee LilyPond-partituurin lauluäänet sanoineen. `sovitus.py` muuttaa latinan suomalaisittain
