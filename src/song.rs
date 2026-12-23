@@ -91,6 +91,23 @@ fn arrange(built: &[Seg], notes: &[Note<'_>], beat: f32, fs: f32) -> Vec<Seg> {
             p.segs.push(*s);
         }
     }
+    // melisma: kun sama vokaali jatkuu nuotilta toiselle ("i", "i"), tekstin käsittely yhdistää parin
+    // yhdeksi pitkäksi vokaaliksi ja jälkimmäinen nuotti jäisi ilman vokaalia eli äänettömäksi
+    for k in 1..parts.len() {
+        let same = |a: &str, b: &str| {
+            let (x, y) = (a.chars().last(), b.chars().next());
+            x.is_some() && x.map(|c| c.to_lowercase().to_string()) == y.map(|c| c.to_lowercase().to_string())
+        };
+        if notes[k].pitch.is_none() || notes[k - 1].pitch.is_none() || !same(notes[k - 1].text, notes[k].text) {
+            continue;
+        }
+        if parts[k].segs.iter().any(|s| s.vowel) {
+            continue;
+        }
+        if let Some(v) = parts[k - 1].segs.last().filter(|s| s.vowel).copied() {
+            parts[k].segs.insert(0, Seg { span: k, ..v });
+        }
+    }
     // legato: alkukonsonantit pysyvät edellisen nuotin sävelessä ja sävel liukuu uuteen
     // vokaalin alussa (tauon jälkeen nuotti alkaa suoraan omasta sävelestään)
     let mut prev_hz = 0.0;
@@ -168,6 +185,23 @@ mod tests {
 
     fn notes() -> Vec<Note<'static>> {
         vec![Note::new("Tuu", 60.0, 1.0), Note::new(" tuu", 62.0, 1.0), Note::rest(1.0), Note::new(" laa", 64.0, 2.0)]
+    }
+
+    #[test]
+    fn repeated_vowel_keeps_sounding() {
+        let v = Voice::by_name("mies").unwrap();
+        let fs = 16000;
+        let n = [Note::new(" ki", 60.0, 1.0), Note::new("i", 62.0, 1.0), Note::new("i", 64.0, 1.0), Note::new("il", 65.0, 1.0), Note::new("la", 60.0, 1.0)];
+        let x = render_song(&n, 120.0, &v, fs);
+        let rms = |a: f32, b: f32| {
+            let s = &x[(a * fs as f32) as usize..(b * fs as f32) as usize];
+            (s.iter().map(|y| y * y).sum::<f32>() / s.len() as f32).sqrt()
+        };
+        let first = rms(0.35, 0.65);
+        for k in 1..4 {
+            let t = SONG_LEAD_IN_S + 0.5 * k as f32;
+            assert!(rms(t + 0.1, t + 0.35) > 0.3 * first, "nuotti {k} jäi hiljaiseksi");
+        }
     }
 
     #[test]
