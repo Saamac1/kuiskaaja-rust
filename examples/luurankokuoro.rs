@@ -89,7 +89,7 @@ fn main() {
             (render_song(&n, 60., &v, FS), 0.25)
         };
         if c[0] == "P" { let w: f32 = c[3..].iter().map(|q| f(q.split(';').nth(2).unwrap())).sum(); let o = x.len() as f32 / FS as f32 - 0.25 - w; if o > 0.13 { eprintln!("ylitys {:.0} ms {} {}", o * 1000., v.name, c[3..].iter().map(|q| q.split(';').next().unwrap()).collect::<String>()); } }
-        if tasaa && c[0] == "P" { even(&mut x); if !v.whisper { deess(&mut x, 7.); } }
+        if tasaa && c[0] == "P" { even(&mut x); if !v.whisper { deess(&mut x, 20.); } }
         let off = ((f(c[1]) - lead + ms / 1000.) * FS as f32) as i64;
         let g = 10f32.powf((vdb + f(c[2])) / 20.);
         let (gl, gr) = (((1. - pan) / 2f32).sqrt() * g, ((1. + pan) / 2f32).sqrt() * g);

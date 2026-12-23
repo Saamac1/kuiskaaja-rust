@@ -98,12 +98,16 @@ K={(n,o):tavut(n,o) for n in ('Soprano','Alto','Tenor','Bass') for o in (1,2)}
 def saeb(b): return 0 if b<46 else -1 if b<54 else -3 if b<62 else -6 if b<78 else -5
 def saie(q,off=0,g=0): return (T(q[0][0],off),saeb(q[0][4])+g,[(s,p,T(t+d,off)-T(t,off)) for t,d,p,s,_ in q])
 L=[]; NR={}
+def sido(a): return (' ' if a[0]==' ' else '')+''.join(c for c in a if c in 'aeiou')
 for n,*v in [('Soprano','luuranko',1.32,.6,1.6,0,-.2,0,0),('Soprano','luuranko',1.42,.8,1.6,-2,-.45,7,11),('Alto','luuranko',1.24,.7,1.6,-1,.2,-4,4),('Alto','luuranko',1.18,.9,1.6,-3,.5,6,14),
  ('Tenor','luuranko',1.10,.8,1.6,0,.3,4,3),('Tenor','luuranko',1.15,1,1.6,-2,.55,-7,12),('Bass','luuranko',1.0,.8,1.6,0,-.1,0,0),('Bass','luuranko',.94,1,1.6,-1,-.5,-5,9),('Bass','luuranko',.86,1,1.6,-1,.05,5,13)]:
     NR[n]=NR.get(n,0)+1; k=K[n,2 if NR[n]==1 else 1]
     P=[saie(q) for q in k]+[saie(q,OFF,1) for q in k if 13<=q[0][4]<=19]
-    if NR[n]>1:                                            # vain stemman ensimmäinen laulaja sanoo s:n, muut pitävät säveltä
-        P=[(t,g,[(re.sub('s','',a) or a,p,d) for a,p,d in q]) for t,g,q in P]
+    if NR[n]>1:                                            # stemman ensimmäinen laulaja ääntää kaiken; muut sitovat vokaalit (ei yhteisiä katkoksia)
+        P=[(t,g,[(a if m==0 else sido(a),p,d) for m,(a,p,d) in enumerate(q)]) for t,g,q in P]
+        v[-1]={'Soprano':38,'Alto':46,'Tenor':42,'Bass':{2:30,3:55}}[n]; v[-1]=v[-1][NR[n]] if n=='Bass' else v[-1]   # ja tulevat vähän perässä
+    else:                                                  # sävelen sisäinen s jää pois (dies -> die), ettei kohina katkaise laulua; säkeen ensimmäinen tavu ennallaan
+        P=[(t,g,[(re.sub('s$','',a) if 0<m<len(q)-1 else a,p,d) for m,(a,p,d) in enumerate(q)]) for t,g,q in P]
     P.append((E,2,[(' i',{'Soprano':79,'Alto':74,'Tenor':62,'Bass':43}[n],3.6),('re',{'Soprano':79,'Alto':70,'Tenor':62,'Bass':43}[n],1.6)])); L.append((v,P))
 for n,s,p,m in (('luurankovahti',2,-.8,8),('vanha_luuranko',2.6,.8,20),('luurankonoita',2.3,-.5,26),('pikkuluuranko',1.8,.6,4),('kuiskaava_luuranko',2.1,0,15)):
     L.append(((n,1,1,s,-9,p,0,m),[saie(q,0,9 if q[0][4]>=78 else -1) for q in K['Soprano',2] if q[-1][1]<4 and max(z[1] for z in q)<9]))
