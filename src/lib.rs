@@ -28,6 +28,7 @@
 
 mod dsp;
 mod loudness;
+mod midi;
 mod numbers;
 mod phonemes;
 mod prosody;
@@ -39,6 +40,7 @@ mod voice;
 pub mod wav;
 
 pub use loudness::{loudness_lufs, normalize, LIMIT_CEILING};
+pub use midi::{MidiSong, Singer, SungNote};
 pub use numbers::expand_numbers;
 pub use prosody::{Prosody, Span};
 pub use song::{midi_hz, render_song, Note};

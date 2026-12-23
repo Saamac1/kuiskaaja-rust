@@ -16,7 +16,7 @@ cargo build --release
 ./target/release/puhu -v kertoja -e "suru 0.7" "Luola oli tyhjä."
 ```
 
-Valinnat: `-v ääni`, `-e "tunne [voimakkuus 0..1]"` (koko tekstin tunne), `-n luonnollisuus`
+Valinnat: `-v ääni`, `-m laulu.mid`, `-e "tunne [voimakkuus 0..1]"` (koko tekstin tunne), `-n luonnollisuus`
 (0..1, ohittaa äänen oletuksen), `-w tiedosto.wav`, `-r näytetaajuus` (8000..192000, oletus 16000),
 `-l` äänilista, `--emotions` tunnelista.
 
@@ -49,6 +49,30 @@ nuotista toiseen vokaalin alussa (legato). Pitkissä nuoteissa on vibrato, laula
 korostaa ~3 kHz:n aluetta ja korkeilla nuoteilla F1 nousee perussävelen yläpuolelle. Kuiskaavat äänet kuiskaavat
 laulun rytmissä; sävel kuuluu niissä pienenä formanttisiirtona. Kirjastossa: `kuiskaaja::sing`
 ja `render_song` `Note`-listalla.
+
+### Laulu MIDI-tiedostosta
+
+```sh
+puhu -m laulu.mid                         # .mid tai .kar, jossa on sanat
+puhu -m kuoro.mid -v nainen,lapsi,mies -r 44100 -w kuoro.wav
+```
+
+Jokainen raita, jolla on sanat (lyric-tapahtumat), on oma laulajansa. `-v` antaa äänet laulajille
+järjestyksessä ja ohittaa tiedoston omat. `.kar`-tiedostossa melodiaksi valitaan raita, jonka
+nuotit osuvat tavujen kohdalle. Soittimia `puhu` ei soita.
+
+- **Sanarajat:** tavuviivat (`Di-` `es`) tai välilyönnit (`" di"` `"es"`). Ilman kumpaakaan jokainen tavu on oma sanansa.
+- **Venyvä tavu:** nuotti ilman tavua jatkaa edellistä vokaalia, ja loppukonsonantit siirtyvät viimeiselle nuotille.
+- **Soinnusta** lauletaan ylin sävel. Jaetut stemmat kirjoitetaan omille raidoilleen.
+- **Merkistö:** UTF-8 tai Latin-1. Sanat luetaan suomen ääntämyksellä.
+- **Iskuvoima** säätää säkeen voimakkuutta (96 = perustaso). Taivutusta ja ohjaimia ei lueta.
+- **Laulajan asetukset** voi kirjoittaa raidan tekstitapahtumaan, josta muut ohjelmat eivät välitä:
+  `kuiskaaja: voice=luuranko formant=1.3 breath=0.6 speed=1.6 gain=-2 detune=7 delay=11`.
+  `formant`, `breath` ja `speed` ovat kertoimia (`speed` oletuksena 1.3), `gain` desibelejä, `detune` senttejä ja
+  `delay` millisekunteja. Suomeksi `ääni`, `väylä`, `henkäys`, `nopeus`, `taso`, `vire` ja `viive`.
+
+Kirjastossa: `MidiSong::parse(&data)` ja `render`, tai laulajat erikseen `Singer::render`-kutsulla
+(näyte 0 on tiedoston alku, joten säestyksen voi laskea päälle).
 
 Tunnetaulukko (`src/emotion.rs`) on kokeellinen ja kuuluu `puhu`-komentoon, ei kirjastoon:
 kirjasto ei tiedä tunteista mitään. Varsinainen tunnekirjasto tulee ylemmälle tasolle
@@ -122,6 +146,7 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 | `src/wav.rs` | WAV-kirjoitus |
 | `src/main.rs` | `puhu`-komento |
 | `src/song.rs` | laulu: nuotit tavuille, vokaalien venytys, ajoitus |
+| `src/midi.rs` | laulu MIDI- ja `.kar`-tiedostosta: sanat, sanarajat, laulajat |
 | `examples/choir.rs` | kuoro: `[laulu]`-stemmat usealla äänellä yhteen miksattuna |
 | `src/song_tag.rs` | `[laulu]`-tagin jäsennys (`puhu`-komennon osa) |
 | `src/emotion.rs` | kokeellinen tunnetaulukko ja tagien jäsennys (`puhu`-komennon osa) |
