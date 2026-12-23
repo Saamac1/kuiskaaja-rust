@@ -216,7 +216,7 @@ mod tests {
                 }
             }
             let t = text::to_toks(&raw);
-            let built: Vec<Seg> = segs::build(&t, &[Prosody::NEUTRAL; 4], &v, fs as f32)
+            let built: Vec<Seg> = segs::build(&t, &[Prosody::NEUTRAL; 4], &v, fs as f32, Release::Soft)
                 .into_iter()
                 .filter(|s| !is_pause(s.code))
                 .collect();
