@@ -43,6 +43,25 @@ impl Verb {
         y
     }
 }
+/// Viimeisen tavun häntä (s), joka soi nuotin yli: lyhennetään nuottia, ettei laulaja laula seuraavan säkeen päälle.
+const TAIL_S: f32 = 0.1;
+/// Tasaa säkeen tavut: mediaanitasoa kovemmista kohdista jää jäljelle neljännes (dB). Vahvistus muuttuu hitaasti
+/// (keskitetty ~30 ms ikkuna kahdesti), joten aaltomuoto ei vääristy.
+fn even(x: &mut [f32]) {
+    let w = FS as usize * 15 / 1000;
+    let smooth = |v: &[f32]| -> Vec<f32> {
+        let mut c = vec![0f64; v.len() + 1];
+        for (i, y) in v.iter().enumerate() { c[i + 1] = c[i] + *y as f64; }
+        (0..v.len()).map(|i| { let (a, b) = (i.saturating_sub(w), (i + w).min(v.len())); ((c[b] - c[a]) / (b - a) as f64) as f32 }).collect()
+    };
+    let e: Vec<f32> = smooth(&x.iter().map(|y| y * y).collect::<Vec<_>>()).iter().map(|y| y.max(0.).sqrt()).collect();
+    let mut o: Vec<f32> = e.iter().copied().filter(|y| *y > 0.01).collect();
+    if o.is_empty() { return; }
+    o.sort_by(f32::total_cmp);
+    let m = o[o.len() / 2];
+    let g = smooth(&smooth(&e.iter().map(|y| if *y > m { (m / y).powf(0.75) } else { 1. }).collect::<Vec<_>>()));
+    for (y, g) in x.iter_mut().zip(&g) { *y *= g; }
+}
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let db: f32 = a.get(3).map_or(0., |s| s.parse().unwrap());
@@ -87,8 +106,10 @@ fn main() {
         let mut worst = 0f32;
         for (t0, lvl, q) in &ph {
         let want: f32 = q.iter().map(|n| n.2).sum();
-        let n: Vec<Note> = q.iter().map(|&(t, h, d)| Note { text: t, pitch: Some(h + c.cents / 100.), beats: d / 2., prosody: p }).collect();
-        let x = render_song(&n, 200., &c.v, FS);
+        let mut n: Vec<Note> = q.iter().map(|&(t, h, d)| Note { text: t, pitch: Some(h + c.cents / 100.), beats: d / 2., prosody: p }).collect();
+        n.last_mut().unwrap().beats -= TAIL_S / E8 / 2.;
+        let mut x = render_song(&n, 200., &c.v, FS);
+        even(&mut x);
         worst = worst.max(x.len() as f32 / FS as f32 - 0.25 - want * E8);
         let off = ((c.ms / 1000. - 0.25 + t0 * E8) * FS as f32) as i64;
         let (gl, gr) = (((1. - c.pan) / 2.).sqrt(), ((1. + c.pan) / 2.).sqrt());
