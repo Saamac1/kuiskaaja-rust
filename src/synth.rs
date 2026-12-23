@@ -2,11 +2,17 @@
 
 use std::f32::consts::PI;
 
-use crate::dsp::{rosenberg_d, Bpf, Reso, Rng};
+use crate::dsp::{poly_blep, rosenberg_d, Bpf, Reso, Rng};
 use crate::phonemes::{is_stop, Q};
 use crate::prosody::Prosody;
 use crate::segs::Seg;
 use crate::voice::Voice;
+
+/// Laulussa äänen jaksovärinästä vähennetään tämä: puheen luonnollinen 0.010 kuuluisi pitkällä
+/// sävelellä särönä. Tarkoituksella nariseva ääni (luuranko 0.080) säilyy narisevana.
+const SING_JITTER_CUT: f32 = 0.0075;
+/// Laulun voimakkuusvärinä jaksosta toiseen (puheessa 0.04).
+const SING_SHIMMER: f32 = 0.01;
 
 const FRIC_GAIN: f32 = 6.0;
 const ASP_GAIN: f32 = 0.6;
@@ -309,8 +315,9 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         phase += sf0 * period_jit / fs;
         if phase >= 1.0 {
             phase -= 1.0;
-            period_jit = 1.0 + (v.jitter + sp.jitter + 0.15 * cw) * rng.next();
-            shim = 1.0 + (0.04 * nat + 0.35 * cw) * rng2.next(); // shimmer
+            period_jit = 1.0 + (if singing { (v.jitter - SING_JITTER_CUT).max(0.0) } else { v.jitter } + sp.jitter + 0.15 * cw) * rng.next();
+            // shimmer; laulussa pienempi, koska pitkällä sävelellä se kuuluu karheutena
+            shim = 1.0 + (if singing { SING_SHIMMER } else { 0.04 } * nat + 0.35 * cw) * rng2.next();
         }
         // jännittynyt: lyhyempi avoin vaihe ja vähemmän pehmennystä; tilt siirtyy suhteessa
         // äänen omaan arvoon, ettei se kyllästy äänillä, joiden tilt on valmiiksi suuri
@@ -327,7 +334,12 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         } else {
             (0.0, 0.0)
         };
-        let g = (1.0 - nat) * gk + nat * gr;
+        let mut g = (1.0 - nat) * gk + nat * gr;
+        if singing {
+            // äänihuulten sulkeutuminen (hyppäys -1 -> 0) osuu harvoin näytteen kohdalle: pyöristetään se
+            // (polyBLEP), ettei korkea sävel laskostu säröksi
+            g += 0.5 * poly_blep((phase - oq) / (sf0 * period_jit / fs));
+        }
         tiltst = (1.0 - tilt) * g + tilt * tiltst;
         let nz = rng.next();
         let open = if x < 1.0 { 1.0 } else { 0.3 };
