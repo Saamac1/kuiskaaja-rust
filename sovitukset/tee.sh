@@ -15,12 +15,12 @@ for t in ${*:-gaudete o-fortuna dies-irae paholaisen-trilli verdi-dies-irae gree
   o-fortuna) python3 "$R/sovitukset/o-fortuna/teos.py"; cp luut.mid "$O/o-fortuna.mid"; cp kuoro.txt "$O/o-fortuna.txt"
     soita o-fortuna o-fortuna-soittimet.wav .4 .9 .2; kuoro o-fortuna -8;;
   dies-irae) cp -r "$R/sovitukset/dies-irae/." .; cd partituuri; $(python3 -c 'import lilypond; print(lilypond.executable())') -s score.ly
-    cd "$T"; python3 sovitus.py; cp dies.mid "$O/dies-irae.mid"; cp kuoro.txt "$O/dies-irae.txt"; cp "$R/sovitukset/sotarumpu.cfg" "$O/dies-irae.mid.himmeli.cfg"
+    cd "$T"; python3 sovitus.py; cp dies.mid "$O/dies-irae.mid"; cp kuoro.txt "$O/dies-irae.txt"; cp "$R/sovitukset/sotarumpu.cfg" "$O/dies-irae.mid.cfg"
     soita dies-irae dies-irae-soittimet.wav .32 .85 .13; kuoro dies-irae -10;;
   paholaisen-trilli) python3 "$R/sovitukset/$t/trilli.py"; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"
     soita $t $t-soittimet.wav .35 .8 .2; kuoro $t -17;;
   verdi-dies-irae) [ -d v ] || git clone -q https://github.com/tuomas2/verdi-requiem v; git -C v checkout -q 24e5425
-    python3 "$R/sovitukset/$t/sovitus.py" v/johdetut/02-Verdi-Dies_irae-kasin.mxl; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"; cp "$R/sovitukset/$t/rummut.cfg" "$O/$t.mid.himmeli.cfg"
+    python3 "$R/sovitukset/$t/sovitus.py" v/johdetut/02-Verdi-Dies_irae-kasin.mxl; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"; cp "$R/sovitukset/$t/rummut.cfg" "$O/$t.mid.cfg"
     soita $t $t-soittimet.wav .34 .88 .13; kuoro $t -8.5 tasaa;;
   vihreahiha) python3 "$R/sovitukset/$t/$t.py"; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"
     soita $t $t-soittimet.wav .32 .78 .2; kuoro $t -8.5;;
