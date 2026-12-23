@@ -66,9 +66,17 @@ def fin(s):
     s=re.sub(r'[^a-z]','',s.lower())
     for a,b in (('ae','e'),('qu','kv'),('y','i'),('c','k')): s=s.replace(a,b)
     return s
-def tavut(n):
-    q=[]
-    for x in S[n][0]:
+def linja(n,o):                                            # jaettu stemma (divisi): 1 = pitkä ääni, 2 = liikkuva
+    J=S[n][0]; V2=[x for x in J if x['v']=='2']
+    if n=='Tenor':                                         # t. 29-30: alemmalta puuttuvat sanat lähteestä
+        for x in V2:
+            if x['bar'] in (29,30): x['ly']=[('1','begin','di')] if x['bar']==29 else [('1','end','es')]
+    if o==1 or not V2: return [x for x in J if x['v']=='1']
+    return sorted(V2+[x for x in J if x['v']=='1' and not any(x['t']<y['t']+y['d']-.01 and y['t']<x['t']+x['d']-.01 for y in V2)],key=lambda x:x['t'])
+def tavut(n,o):
+    q=[]; L=linja(n,o)
+    for a,b in zip(L,L[1:]): assert b['t']>=a['t']+a['d']-.02,(n,o,b['bar'])
+    for x in L:
         s=' '.join(l[2] for l in x['ly'][:1]).strip()
         if s: q.append([x['t'],[(x['d'],x['p'])],(' ' if x['ly'][0][1] in ('begin','single') else '')+fin(s),x['bar']])
         elif q and x['t']-(q[-1][0]+sum(d for d,_ in q[-1][1]))<.1: q[-1][1].append((x['d'],x['p']))
@@ -81,15 +89,16 @@ def tavut(n):
             cur.append((t,d,p,s if len(ns)==1 else (a+v if k==0 else v[-1]+(c if k==len(ns)-1 else '')),b)); t+=d
         end=t
     out.append(cur); return out
-K={n:tavut(n) for n in ('Soprano','Alto','Tenor','Bass')}
+K={(n,o):tavut(n,o) for n in ('Soprano','Alto','Tenor','Bass') for o in (1,2)}
 def saeb(b): return 0 if b<46 else -1 if b<54 else -3 if b<62 else -6 if b<78 else -5
 def saie(q,off=0,g=0): return (T(q[0][0],off),saeb(q[0][4])+g,[(s,p,T(t+d,off)-T(t,off)) for t,d,p,s,_ in q])
-L=[]
+L=[]; NR={}
 for n,*v in [('Soprano','luuranko',1.32,.6,1.6,0,-.2,0,0),('Soprano','luuranko',1.42,.8,1.6,-2,-.45,7,11),('Alto','luuranko',1.24,.7,1.6,-1,.2,-4,4),('Alto','luuranko',1.18,.9,1.6,-3,.5,6,14),
  ('Tenor','luuranko',1.10,.8,1.6,0,.3,4,3),('Tenor','luuranko',1.15,1,1.6,-2,.55,-7,12),('Bass','luuranko',1.0,.8,1.6,0,-.1,0,0),('Bass','luuranko',.94,1,1.6,-1,-.5,-5,9),('Bass','luuranko',.86,1,1.6,-1,.05,5,13)]:
-    P=[saie(q) for q in K[n]]+[saie(q,OFF,1) for q in K[n] if 13<=q[0][4]<=19]
+    NR[n]=NR.get(n,0)+1; k=K[n,2 if NR[n]==1 else 1]
+    P=[saie(q) for q in k]+[saie(q,OFF,1) for q in k if 13<=q[0][4]<=19]
     P.append((E,2,[(' i',{'Soprano':79,'Alto':74,'Tenor':62,'Bass':43}[n],3.6),('re',{'Soprano':79,'Alto':70,'Tenor':62,'Bass':43}[n],1.6)])); L.append((v,P))
 for n,s,p,m in (('luurankovahti',2,-.8,8),('vanha_luuranko',2.6,.8,20),('luurankonoita',2.3,-.5,26),('pikkuluuranko',1.8,.6,4),('kuiskaava_luuranko',2.1,0,15)):
-    L.append(((n,1,1,s,-9,p,0,m),[saie(q,0,9 if q[0][4]>=78 else -1) for q in K['Soprano'] if q[-1][1]<4 and max(z[1] for z in q)<9]))
+    L.append(((n,1,1,s,-9,p,0,m),[saie(q,0,9 if q[0][4]>=78 else -1) for q in K['Soprano',2] if q[-1][1]<4 and max(z[1] for z in q)<9]))
 kuoro('kuoro.txt',L); Y.kirjoita('verdi-dies-irae.mid',E+11)
-print('kesto %.0f s, paluu %.0f s'%(E+9,at[10]+OFF)); print(' /'.join(''.join(s for *_,s,_ in q) for q in K['Bass'][:14]))
+print('kesto %.0f s, paluu %.0f s'%(E+9,at[10]+OFF)); print(' /'.join(''.join(s for *_,s,_ in q) for q in K['Soprano',2][:14]))

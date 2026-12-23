@@ -4,14 +4,14 @@
 set -e
 M=$(cd "${1:?midisidious-kansio}" && pwd); shift
 R=$(cd "$(dirname "$0")/.." && pwd); O=$R/target/sovitukset
-export PYTHONPATH="$R/sovitukset" PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$R/sovitukset" PYTHONDONTWRITEBYTECODE=1 CC="$R/sovitukset/cc.sh"
 soita() { (cd "$M" && python3 tools/render.py "$O/$1.mid" -o "$O/$2" --bank fantasy --reverb "$3" --room "$4" --level "$5"); }
-kuoro() { (cd "$R" && cargo run -q --release --example luurankokuoro -- "$O/$1.txt" "$O/$1-soittimet.wav" "$O/$1.wav" "$2"); }
+kuoro() { (unset CC; cd "$R" && cargo run -q --release --example luurankokuoro -- "$O/$1.txt" "$O/$1-soittimet.wav" "$O/$1.wav" "$2"); }
 for t in ${*:-gaudete o-fortuna dies-irae paholaisen-trilli verdi-dies-irae greensleeves vihreahiha vaeltajan-tie}; do
   T=$O/tyo/$t; mkdir -p "$T"; cd "$T"   # työkansio jää talteen
   case $t in
   gaudete) python3 "$R/sovitukset/gaudete/gaudete.py"; cp gaudete.mid "$O/"; soita gaudete gaudete-soittimet.wav .4 .85 .2
-    cd "$R"; NOPEUS=1.4 cargo run -q --release --example gaudete -- "$O/gaudete-soittimet.wav" "$O/gaudete.wav" -7;;
+    cd "$R"; NOPEUS=1.4 CC=cc cargo run -q --release --example gaudete -- "$O/gaudete-soittimet.wav" "$O/gaudete.wav" -7;;
   o-fortuna) python3 "$R/sovitukset/o-fortuna/teos.py"; cp luut.mid "$O/o-fortuna.mid"; cp kuoro.txt "$O/o-fortuna.txt"
     soita o-fortuna o-fortuna-soittimet.wav .4 .9 .2; kuoro o-fortuna -8;;
   dies-irae) cp -r "$R/sovitukset/dies-irae/." .; cd partituuri; $(python3 -c 'import lilypond; print(lilypond.executable())') -s score.ly
