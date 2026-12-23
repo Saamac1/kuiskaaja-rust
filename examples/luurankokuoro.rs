@@ -1,6 +1,7 @@
 //! Kuoro valmiin soitinraidan päälle (stereo-WAV, 44,1 kHz).
 //!
-//! cargo run --release --example luurankokuoro -- kuoro.txt soittimet.wav ulos.wav [laulun taso dB]
+//! cargo run --release --example luurankokuoro -- kuoro.txt soittimet.wav ulos.wav [laulun taso dB] [tasaa]
+//! `tasaa` tuo säkeen tavut samalle tasolle (luurangon lyhyt "la" on muuten jopa 14 dB kovempi kuin sen i).
 //!
 //! Kuorotiedoston rivit (kentät sarkaimin): V = laulaja (ääni, väylä, henkäys, nopeus, dB, pan, sentit, ms),
 //! P = säe (alku s, dB, sitten tavu;sävel;kesto s), S = puhe (alku s, dB, teksti). P ja S kuuluvat edelliselle V:lle.
@@ -21,8 +22,32 @@ impl Verb {
         y
     }
 }
+/// Säkeen tavut lähemmäs mediaanitasoa: vaimennus ennakoi lyhyetkin piikit (liukuva minimi ±30 ms), korotus on
+/// enintään 8 dB. Vahvistus muuttuu pehmeästi, joten aaltomuoto ei vääristy.
+fn even(x: &mut [f32]) {
+    let smooth = |v: &[f32], w: usize| -> Vec<f32> {
+        let mut c = vec![0f64; v.len() + 1];
+        for (i, y) in v.iter().enumerate() { c[i + 1] = c[i] + *y as f64; }
+        (0..v.len()).map(|i| { let (a, b) = (i.saturating_sub(w), (i + w).min(v.len())); ((c[b] - c[a]) / (b - a) as f64) as f32 }).collect()
+    };
+    let ms = |t: usize| FS as usize * t / 1000;
+    let e: Vec<f32> = smooth(&x.iter().map(|y| y * y).collect::<Vec<_>>(), ms(12)).iter().map(|y| y.max(0.).sqrt()).collect();
+    let top = e.iter().fold(0f32, |a, y| a.max(*y));
+    let mut o: Vec<f32> = e.iter().copied().filter(|y| *y > 0.06 * top).collect();
+    if o.is_empty() { return; }
+    o.sort_by(f32::total_cmp);
+    let m = o[o.len() / 2];
+    // 5 ms:n lohkot: minimi naapureista, sitten pehmennys
+    let b = ms(5);
+    let mut last = 1f32;
+    let g: Vec<f32> = e.chunks(b).map(|c| { let y = c.iter().fold(0f32, |a, y| a.max(*y)); if y > 0.06 * top { last = (m / y).powf(0.85).min(2.5) } last }).collect();
+    let g: Vec<f32> = (0..g.len()).map(|i| g[i.saturating_sub(6)..(i + 7).min(g.len())].iter().fold(9f32, |a, y| a.min(*y))).collect();
+    let g = smooth(&smooth(&(0..x.len()).map(|i| g[i / b]).collect::<Vec<_>>(), ms(15)), ms(12));
+    for (y, g) in x.iter_mut().zip(&g) { *y *= g; }
+}
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    let tasaa = a.get(4).is_some_and(|s| s == "tasaa");
     let db: f32 = a.get(3).map_or(0., |s| s.parse().unwrap());
     let raw = std::fs::read(&a[1]).unwrap();
     let d = raw.windows(4).position(|w| w == b"data").unwrap() + 8;
@@ -39,7 +64,7 @@ fn main() {
             v = Voice::by_name(c[1]).unwrap(); v.fscale *= f(c[2]); v.breath *= f(c[3]); v.speed *= f(c[4]);
             (vdb, pan, cents, ms) = (f(c[5]), f(c[6]), f(c[7]), f(c[8])); continue;
         }
-        let (x, lead) = if c[0] == "S" { (render(c[3], &v, FS), 0.) } else {
+        let (mut x, lead) = if c[0] == "S" { (render(c[3], &v, FS), 0.) } else {
             let mut n: Vec<Note> = c[3..].iter().map(|q| { let p: Vec<&str> = q.split(';').collect(); Note { text: p[0], pitch: Some(f(p[1]) + cents / 100.), beats: f(p[2]), prosody: Prosody { tension: 0.3, ..Prosody::NEUTRAL } } }).collect();
             // viimeinen tavu soi 0,1 s nuotin yli: lyhennetään, jos sama laulaja jatkaa heti
             if let Some(o) = rows.get(k + 1).filter(|o| o[0] == "P") {
@@ -49,6 +74,7 @@ fn main() {
             (render_song(&n, 60., &v, FS), 0.25)
         };
         if c[0] == "P" { let w: f32 = c[3..].iter().map(|q| f(q.split(';').nth(2).unwrap())).sum(); let o = x.len() as f32 / FS as f32 - 0.25 - w; if o > 0.13 { eprintln!("ylitys {:.0} ms {} {}", o * 1000., v.name, c[3..].iter().map(|q| q.split(';').next().unwrap()).collect::<String>()); } }
+        if tasaa && c[0] == "P" { even(&mut x); }
         let off = ((f(c[1]) - lead + ms / 1000.) * FS as f32) as i64;
         let g = 10f32.powf((vdb + f(c[2])) / 20.);
         let (gl, gr) = (((1. - pan) / 2f32).sqrt() * g, ((1. + pan) / 2f32).sqrt() * g);
