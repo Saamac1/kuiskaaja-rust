@@ -39,6 +39,8 @@ mod text;
 mod voice;
 pub mod wav;
 
+use segs::Release;
+
 pub use loudness::{loudness_lufs, normalize, LIMIT_CEILING};
 pub use midi::{MidiSong, Singer, SungNote};
 pub use numbers::expand_numbers;
@@ -84,7 +86,7 @@ pub fn render_spans(spans: &[Span<'_>], voice: &Voice, sample_rate: u32) -> Vec<
     }
     let prosody: Vec<Prosody> = spans.iter().map(|s| s.prosody.clamped()).collect();
     let toks = text::to_toks(&raw);
-    let segs = segs::build(&toks, &prosody, voice, sample_rate as f32);
+    let segs = segs::build(&toks, &prosody, voice, sample_rate as f32, Release::Sharp);
     let mut out = synth::synthesize(&segs, voice, sample_rate as f32);
     loudness::normalize_with_gain(&mut out.samples, &out.gain, sample_rate, TARGET_LUFS);
     out.samples

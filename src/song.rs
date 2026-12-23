@@ -4,7 +4,7 @@
 //! alussa; synteesi lisää vibraton ja laulajan formantin.
 
 use crate::phonemes::{is_pause, SP};
-use crate::segs::{self, Seg};
+use crate::segs::{self, Release, Seg};
 use crate::{check_rate, expand_numbers, loudness, synth, text, Prosody, Voice, TARGET_LUFS};
 
 /// Laulettava tavu tai tauko.
@@ -68,7 +68,7 @@ pub fn render_song(notes: &[Note<'_>], tempo_bpm: f32, voice: &Voice, sample_rat
         prosody.push(Prosody::NEUTRAL);
     }
     // legato: sanavälit pois, rytmin hoitavat nuotit
-    let built: Vec<Seg> = segs::build(&toks, &prosody, voice, fs).into_iter().filter(|s| !is_pause(s.code)).collect();
+    let built: Vec<Seg> = segs::build(&toks, &prosody, voice, fs, Release::Soft).into_iter().filter(|s| !is_pause(s.code)).collect();
     let seg = arrange(&built, notes, beat, fs);
     let mut out = synth::synthesize(&seg, voice, fs);
     loudness::normalize_with_gain(&mut out.samples, &out.gain, sample_rate, TARGET_LUFS);
@@ -216,7 +216,7 @@ mod tests {
                 }
             }
             let t = text::to_toks(&raw);
-            let built: Vec<Seg> = segs::build(&t, &[Prosody::NEUTRAL; 4], &v, fs as f32)
+            let built: Vec<Seg> = segs::build(&t, &[Prosody::NEUTRAL; 4], &v, fs as f32, Release::Soft)
                 .into_iter()
                 .filter(|s| !is_pause(s.code))
                 .collect();
