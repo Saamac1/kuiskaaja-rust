@@ -1,7 +1,7 @@
 //! Kuoro valmiin soitinraidan päälle (stereo-WAV, 44,1 kHz).
 //!
 //! cargo run --release --example luurankokuoro -- kuoro.txt soittimet.wav ulos.wav [laulun taso dB] [tasaa]
-//! `tasaa` tuo säkeen tavut samalle tasolle (luurangon lyhyt "la" on muuten jopa 14 dB kovempi kuin sen i).
+//! `tasaa` tuo säkeen tavut samalle tasolle ja pehmentää s:t (luurangon lyhyt "la" on muuten jopa 14 dB kovempi kuin sen i).
 //!
 //! Kuorotiedoston rivit (kentät sarkaimin): V = laulaja (ääni, väylä, henkäys, nopeus, dB, pan, sentit, ms),
 //! P = säe (alku s, dB, sitten tavu;sävel;kesto s), S = puhe (alku s, dB, teksti). P ja S kuuluvat edelliselle V:lle.
@@ -45,6 +45,21 @@ fn even(x: &mut [f32]) {
     let g = smooth(&smooth(&(0..x.len()).map(|i| g[i / b]).collect::<Vec<_>>(), ms(15)), ms(12));
     for (y, g) in x.iter_mut().zip(&g) { *y *= g; }
 }
+/// Pehmentää s:t: kun kohina yli 4 kHz hallitsee, taso laskee `db` desibeliä 15 ms:n reunoin.
+fn deess(x: &mut [f32], db: f32) {
+    let k = 1. - (-2. * std::f32::consts::PI * 4000. / FS as f32).exp();
+    let (mut a, mut b, mut eh, mut el) = (0f32, 0f32, 0f32, 0f32);
+    let ke = 1. - (-1. / (0.004 * FS as f32)).exp();
+    let t: Vec<f32> = x.iter().map(|y| {
+        a += k * (y - a); b += k * (a - b);
+        eh += ke * ((y - b).powi(2) - eh); el += ke * (b * b - el);
+        if eh > 1.5 * el && eh > 1e-6 { 10f32.powf(-db / 20.) } else { 1. }
+    }).collect();
+    let w = FS as usize * 15 / 1000;
+    let mut c = vec![0f64; t.len() + 1];
+    for (i, y) in t.iter().enumerate() { c[i + 1] = c[i] + *y as f64; }
+    for (i, y) in x.iter_mut().enumerate() { let (p, q) = (i.saturating_sub(w), (i + w).min(t.len())); *y *= ((c[q] - c[p]) / (q - p) as f64) as f32; }
+}
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let tasaa = a.get(4).is_some_and(|s| s == "tasaa");
@@ -74,7 +89,7 @@ fn main() {
             (render_song(&n, 60., &v, FS), 0.25)
         };
         if c[0] == "P" { let w: f32 = c[3..].iter().map(|q| f(q.split(';').nth(2).unwrap())).sum(); let o = x.len() as f32 / FS as f32 - 0.25 - w; if o > 0.13 { eprintln!("ylitys {:.0} ms {} {}", o * 1000., v.name, c[3..].iter().map(|q| q.split(';').next().unwrap()).collect::<String>()); } }
-        if tasaa && c[0] == "P" { even(&mut x); }
+        if tasaa && c[0] == "P" { even(&mut x); if !v.whisper { deess(&mut x, 7.); } }
         let off = ((f(c[1]) - lead + ms / 1000.) * FS as f32) as i64;
         let g = 10f32.powf((vdb + f(c[2])) / 20.);
         let (gl, gr) = (((1. - pan) / 2f32).sqrt() * g, ((1. + pan) / 2f32).sqrt() * g);

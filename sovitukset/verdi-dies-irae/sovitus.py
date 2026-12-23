@@ -97,6 +97,8 @@ for n,*v in [('Soprano','luuranko',1.32,.6,1.6,0,-.2,0,0),('Soprano','luuranko',
  ('Tenor','luuranko',1.10,.8,1.6,0,.3,4,3),('Tenor','luuranko',1.15,1,1.6,-2,.55,-7,12),('Bass','luuranko',1.0,.8,1.6,0,-.1,0,0),('Bass','luuranko',.94,1,1.6,-1,-.5,-5,9),('Bass','luuranko',.86,1,1.6,-1,.05,5,13)]:
     NR[n]=NR.get(n,0)+1; k=K[n,2 if NR[n]==1 else 1]
     P=[saie(q) for q in k]+[saie(q,OFF,1) for q in k if 13<=q[0][4]<=19]
+    if NR[n]>1:                                            # vain stemman ensimmäinen laulaja sanoo s:n, muut pitävät säveltä
+        P=[(t,g,[(re.sub('s','',a) or a,p,d) for a,p,d in q]) for t,g,q in P]
     P.append((E,2,[(' i',{'Soprano':79,'Alto':74,'Tenor':62,'Bass':43}[n],3.6),('re',{'Soprano':79,'Alto':70,'Tenor':62,'Bass':43}[n],1.6)])); L.append((v,P))
 for n,s,p,m in (('luurankovahti',2,-.8,8),('vanha_luuranko',2.6,.8,20),('luurankonoita',2.3,-.5,26),('pikkuluuranko',1.8,.6,4),('kuiskaava_luuranko',2.1,0,15)):
     L.append(((n,1,1,s,-9,p,0,m),[saie(q,0,9 if q[0][4]>=78 else -1) for q in K['Soprano',2] if q[-1][1]<4 and max(z[1] for z in q)<9]))
