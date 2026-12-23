@@ -69,35 +69,33 @@ fn main() {
     for c in &choir {
         let p = Prosody::NEUTRAL;
         // jokainen säe renderöidään erikseen omalle paikalleen, jotta ajoitus ei pääse liukumaan
-        let mut ph: Vec<(f32, Vec<(&str, f32, f32)>)> = vec![];
+        // (alku, taso dB, nuotit): yksinlaulajan säkeistö nousee kuoron tasolle koko säkeen ajaksi
+        let mut ph: Vec<(f32, f32, Vec<(&str, f32, f32)>)> = vec![];
         for k in 0..5 {
             let t0 = 8. + k as f32 * 140.;
             for (i0, i1) in [(0, 3), (3, 6), (6, 11), (11, 18), (18, 21)] {
                 let at = t0 + DUR[..i0].iter().sum::<f32>();
-                ph.push((at, (i0..i1).map(|i| (r[i].as_str(), PARTS[c.part][i], DUR[i] + if k == 4 && i == 20 { 6. } else { 0. })).collect()));
+                ph.push((at, c.db, (i0..i1).map(|i| (r[i].as_str(), PARTS[c.part][i], DUR[i] + if k == 4 && i == 20 { 6. } else { 0. })).collect()));
             }
             if k < 4 && c.verses[k] {
                 for (i0, i1) in [(0, 7), (7, 13), (13, 20), (20, 26)] {
                     let at = t0 + 76. + VD[..i0].iter().sum::<f32>();
-                    ph.push((at, (i0..i1).map(|i| (vs[k][i].as_str(), VN[i] + c.tr, VD[i])).collect()));
+                    ph.push((at, if solo(k) { 5. } else { c.db }, (i0..i1).map(|i| (vs[k][i].as_str(), VN[i] + c.tr, VD[i])).collect()));
                 }
             }
         }
         let mut worst = 0f32;
-        for (t0, q) in &ph {
+        for (t0, lvl, q) in &ph {
         let want: f32 = q.iter().map(|n| n.2).sum();
         let n: Vec<Note> = q.iter().map(|&(t, h, d)| Note { text: t, pitch: Some(h + c.cents / 100.), beats: d / 2., prosody: p }).collect();
         let x = render_song(&n, 200., &c.v, FS);
         worst = worst.max(x.len() as f32 / FS as f32 - 0.25 - want * E8);
         let off = ((c.ms / 1000. - 0.25 + t0 * E8) * FS as f32) as i64;
         let (gl, gr) = (((1. - c.pan) / 2.).sqrt(), ((1. + c.pan) / 2.).sqrt());
+        let g = 10f32.powf(lvl / 20.);
         for (i, y) in x.iter().enumerate() {
             let j = i as i64 + off;
             if j < 0 || j as usize >= dry.len() { continue; }
-            // yksinlaulajan säkeistö nousee kuoron tasolle
-            let t = j as f32 / FS as f32 / E8 - 8.;
-            let (k, u) = ((t / 140.) as usize, t.max(0.) % 140.);
-            let g = 10f32.powf((c.db + if k < 4 && u > 75. && u < 139. && solo(k) { 5. - c.db } else { 0. }) / 20.);
             dry[j as usize][0] += y * g * gl; dry[j as usize][1] += y * g * gr;
         }
         }
