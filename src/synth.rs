@@ -184,6 +184,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
     let pre = if v.whisper { WHISPER_PRE } else { PRE_EMPH };
 
     let (mut si, mut spos) = (0usize, 0usize);
+    let mut click = 0.0f32;
     for n in 0..total {
         let s = seg.get(si);
         let nf = n as f32;
@@ -193,7 +194,15 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let (mut t_av, mut t_asp, mut t_af, mut t_f0m) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         if let Some(s) = s {
             (t_av, t_asp, t_af, t_f0m) = (s.av, s.asp, s.af, s.f0mul);
-            if s.burst {
+            if s.burst && s.burst_tau > 0.0 {
+                // terävä laukeaminen: täysi voima heti, sitten nopea vaimeneminen
+                t_af *= (-(spos as f32) / fs / s.burst_tau).exp();
+                saf = t_af;
+                if spos == 0 {
+                    // iskun voima ei riipu näytetaajuudesta
+                    click = s.click * fs / 16000.0;
+                }
+            } else if s.burst {
                 let past = spos as f32 / fs - BURST_HOLD;
                 if past > 0.0 {
                     t_af *= (-past / BURST_TAU).exp();
@@ -356,7 +365,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         };
         let src = sav * shim * (tiltst + br * bnz * open) + sasp * ASP_GAIN * anz;
 
-        let mut y = r4.run(r3.run(r2.run(r1.run(src))));
+        let mut y = r4.run(r3.run(r2.run(r1.run(src + std::mem::take(&mut click)))));
         let pe = pre * (1.0 + 0.8 * tension).max(0.0);
         let e = y + pe * (y - pre_y1); // kirkastus
         pre_y1 = y;
