@@ -1,0 +1,69 @@
+//! Kuoro valmiin soitinraidan päälle (stereo-WAV, 44,1 kHz).
+//!
+//! cargo run --release --example luurankokuoro -- kuoro.txt soittimet.wav ulos.wav [laulun taso dB]
+//!
+//! Kuorotiedoston rivit (kentät sarkaimin): V = laulaja (ääni, väylä, henkäys, nopeus, dB, pan, sentit, ms),
+//! P = säe (alku s, dB, sitten tavu;sävel;kesto s), S = puhe (alku s, dB, teksti). P ja S kuuluvat edelliselle V:lle.
+//! Jokainen säe renderöidään omalle paikalleen, joten ajoitus ei liu'u. Kirjoittaa myös ulos-kuoro.wav.
+use kuiskaaja::{render, render_song, Note, Prosody, Voice};
+use std::io::Write;
+const FS: u32 = 44100;
+struct Verb { c: Vec<(Vec<f32>, usize, f32)>, a: Vec<(Vec<f32>, usize)> }
+impl Verb {
+    fn new(sp: usize) -> Self {
+        Verb { c: [1116,1188,1277,1356,1422,1491,1557,1617].iter().map(|n| (vec![0.; n + sp], 0, 0.)).collect(),
+               a: [556,441,341,225].iter().map(|n| (vec![0.; n + sp], 0)).collect() }
+    }
+    fn run(&mut self, x: f32) -> f32 {
+        let mut y = 0.;
+        for (b, p, l) in &mut self.c { let o = b[*p]; *l = o * 0.65 + *l * 0.35; b[*p] = x + *l * 0.94; *p = (*p + 1) % b.len(); y += o; }
+        for (b, p) in &mut self.a { let o = b[*p]; b[*p] = y + o * 0.5; y = o - y; *p = (*p + 1) % b.len(); }
+        y
+    }
+}
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let db: f32 = a.get(3).map_or(0., |s| s.parse().unwrap());
+    let raw = std::fs::read(&a[1]).unwrap();
+    let d = raw.windows(4).position(|w| w == b"data").unwrap() + 8;
+    let mut mix: Vec<[f32; 2]> = raw[d..].chunks_exact(4).map(|c| [i16::from_le_bytes([c[0], c[1]]) as f32 / 32768., i16::from_le_bytes([c[2], c[3]]) as f32 / 32768.]).collect();
+    let mut dry = vec![[0f32; 2]; mix.len()];
+    let text = std::fs::read_to_string(&a[0]).unwrap();
+    let f = |s: &str| s.parse::<f32>().unwrap();
+    let mut v = Voice::default();
+    let (mut vdb, mut pan, mut cents, mut ms) = (0., 0., 0., 0.);
+    for l in text.lines() {
+        let c: Vec<&str> = l.split('\t').collect();
+        if c[0] == "V" {
+            v = Voice::by_name(c[1]).unwrap(); v.fscale *= f(c[2]); v.breath *= f(c[3]); v.speed *= f(c[4]);
+            (vdb, pan, cents, ms) = (f(c[5]), f(c[6]), f(c[7]), f(c[8])); continue;
+        }
+        let (x, lead) = if c[0] == "S" { (render(c[3], &v, FS), 0.) } else {
+            let n: Vec<Note> = c[3..].iter().map(|q| { let p: Vec<&str> = q.split(';').collect(); Note { text: p[0], pitch: Some(f(p[1]) + cents / 100.), beats: f(p[2]), prosody: Prosody { tension: 0.3, ..Prosody::NEUTRAL } } }).collect();
+            (render_song(&n, 60., &v, FS), 0.25)
+        };
+        if c[0] == "P" { let w: f32 = c[3..].iter().map(|q| f(q.split(';').nth(2).unwrap())).sum(); let o = x.len() as f32 / FS as f32 - 0.25 - w; if o > 0.13 { eprintln!("ylitys {:.0} ms {} {}", o * 1000., v.name, c[3..].iter().map(|q| q.split(';').next().unwrap()).collect::<String>()); } }
+        let off = ((f(c[1]) - lead + ms / 1000.) * FS as f32) as i64;
+        let g = 10f32.powf((vdb + f(c[2])) / 20.);
+        let (gl, gr) = (((1. - pan) / 2f32).sqrt() * g, ((1. + pan) / 2f32).sqrt() * g);
+        for (i, y) in x.iter().enumerate() { let j = i as i64 + off; if j >= 0 && (j as usize) < dry.len() { dry[j as usize][0] += y * gl; dry[j as usize][1] += y * gr; } }
+    }
+    let (mut vl, mut vr) = (Verb::new(0), Verb::new(23));
+    let g = 10f32.powf(db / 20.);
+    let mut stem = vec![];
+    for (m, x) in mix.iter_mut().zip(&dry) {
+        let e = (x[0] + x[1]) * 0.012;
+        let (a, b) = (g * (x[0] + vl.run(e) * 1.4), g * (x[1] + vr.run(e) * 1.4));
+        stem.push([a, b]); m[0] += a; m[1] += b;
+    }
+    let pk = mix.iter().flatten().fold(0f32, |a, x| a.max(x.abs()));
+    println!("huippu {pk:.2}");
+    let k = 0.89 / pk;
+    for (name, buf) in [(a[2].clone(), &mix), (a[2].replace(".wav", "-kuoro.wav"), &stem)] {
+        let mut f = std::io::BufWriter::new(std::fs::File::create(name).unwrap());
+        let n = buf.len() as u32 * 4;
+        f.write_all(b"RIFF").unwrap(); f.write_all(&(36 + n).to_le_bytes()).unwrap(); f.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x02\0").unwrap();
+        f.write_all(&FS.to_le_bytes()).unwrap(); f.write_all(&(FS * 4).to_le_bytes()).unwrap(); f.write_all(b"\x04\0\x10\0data").unwrap(); f.write_all(&n.to_le_bytes()).unwrap();
+        for x in buf.iter().flatten() { f.write_all(&((x * k * 32767.).clamp(-32768., 32767.) as i16).to_le_bytes()).unwrap(); }
+    }
+}
