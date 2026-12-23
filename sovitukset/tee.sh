@@ -20,7 +20,7 @@ for t in ${*:-gaudete o-fortuna dies-irae paholaisen-trilli verdi-dies-irae gree
   paholaisen-trilli) python3 "$R/sovitukset/$t/trilli.py"; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"
     soita $t $t-soittimet.wav .35 .8 .2; kuoro $t -17;;
   verdi-dies-irae) [ -d v ] || git clone -q https://github.com/tuomas2/verdi-requiem v; git -C v checkout -q 24e5425
-    python3 "$R/sovitukset/$t/sovitus.py" v/johdetut/02-Verdi-Dies_irae-kasin.mxl; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"; cp "$R/sovitukset/sotarumpu.cfg" "$O/$t.mid.himmeli.cfg"
+    python3 "$R/sovitukset/$t/sovitus.py" v/johdetut/02-Verdi-Dies_irae-kasin.mxl; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"; cp "$R/sovitukset/$t/rummut.cfg" "$O/$t.mid.himmeli.cfg"
     soita $t $t-soittimet.wav .34 .88 .13; kuoro $t -10;;
   vihreahiha) python3 "$R/sovitukset/$t/$t.py"; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"
     soita $t $t-soittimet.wav .32 .78 .2; kuoro $t -8.5;;

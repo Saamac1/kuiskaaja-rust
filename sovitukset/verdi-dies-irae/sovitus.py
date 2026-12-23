@@ -4,8 +4,10 @@ import sys,re
 from lue import score
 from apu import Yhtye,kuoro
 S=score(sys.argv[1]); PI=S['Piano'][0]
+def sota(t,p,v):                                           # isorumpu: runko ja nahka
+    Y.n('sota',t,1.6,p,v); Y.n('nahka',t,.2,48,v)
 Y=Yhtye({'luut':(14,112,84),'viulu':(41,127,70),'jouhikko':(45,124,52),'laatat':(13,54,36),'pilli':(73,58,88),'skalmeija':(69,62,40),'busine':(57,62,98),
- 'sackbut':(58,74,30),'blockwerk':(20,56,64),'teorbi':(33,98,60),'dulciaani':(71,92,54),'nakkarat':(48,127,60),'sota':(117,124,64),'kello':(15,84,64),'tiuut':(113,40,94)},7)
+ 'sackbut':(58,74,30),'blockwerk':(20,56,64),'teorbi':(33,98,60),'dulciaani':(71,92,54),'nakkarat':(48,127,60),'sota':(117,124,64),'kello':(15,84,64),'nahka':(118,124,64)},7)
 # ---- aika: tahti -> sekunnit
 Q=60/160; W={44:1.18,74:1.06,75:1.06,**{b:1.1 for b in range(76,90)},90:1.35,91:1.6}
 at=[1.0]
@@ -38,15 +40,15 @@ def soita(b0,b1,off=0,G=1):
         g=dyn(b)*G; B=lambda k:T((b-1)*4+k,off)
         if b in (1,2,11,12):
             for k in (0,2): [Y.n('nakkarat',B(k),.5,n,118*g) for n in (43,50)]; Y.n('kello',B(k),3,43,64) if k==0 else 0
-            if b>2: [Y.n('sota',B(k),1,31,127*g) for k in (1,3)]          # Verdin kuuluisat rummuniskut heikoilla tahdinosilla
-            else: Y.n('sota',B(0),1,33,104*g); Y.n('sota',B(2),1,33,104*g)
+            if b>2: [sota(B(k),38,127*g) for k in (1,3)]; [Y.n('nakkarat',B(k),.5,43,110*g) for k in (1,3)]   # Verdin kuuluisat rummuniskut heikoilla tahdinosilla
+            else: sota(B(0),40,104*g); sota(B(2),40,104*g)
         elif b in (5,6,7,8,15,16,17,18):
             for k in range(16): Y.n('nakkarat',B(k/4),.2,43,(100 if k%4==0 else 66)*g)
-            Y.n('sota',B(0),1,33,112*g); Y.n('sota',B(2),.8,33,92*g)
+            sota(B(0),40,112*g); sota(B(2),40,92*g)
         elif b in (3,4,13,14,19,20) or 21<=b<54:
-            Y.n('sota',B(0),1,33,106*g); Y.n('nakkarat',B(0),.4,43,104*g); Y.n('nakkarat',B(2),.4,50,88*g)
+            sota(B(0),40,106*g); Y.n('nakkarat',B(0),.4,43,104*g); Y.n('nakkarat',B(2),.4,50,88*g)
         elif b<74: Y.n('nakkarat',B(0),.4,43,96*g); Y.n('nakkarat',B(.5),.3,43,70*g)
-        elif b<90: Y.n('sota',B(0),.8,28,70*g); Y.n('luut',B(1),.2,82,58*g); Y.n('luut',B(3),.2,82,58*g)
+        elif b<90: sota(B(0),35,70*g); Y.n('luut',B(1),.2,82,58*g); Y.n('luut',B(3),.2,82,58*g)
 soita(1,91)
 for b,n in ((21,50),(31,53),(46,43),(62,43),(74,46),(82,48),(86,50),(89,39)): Y.n('kello',T((b-1)*4),10,n,96 if b<62 else 66)
 OFF=at[91]-at[10]+1.2; soita(11,20,OFF,1.12)               # oma lopetus
@@ -56,8 +58,8 @@ for k,(o,l) in enumerate(((0,Q),(2*Q,Q),(4*Q,5.5))):
     for n in (55,58,62,67,70,74): Y.n('busine',e+o,l,n,118); Y.n('blockwerk',e+o,l,n,112); Y.n('luut',e+o,.2,n+12,112)
     for n in (31,43): Y.n('teorbi',e+o,l,n,120); Y.n('sackbut',e+o,l,n+12 if n<34 else n,112)
     for n in (43,50): Y.n('nakkarat',e+o,.6,n,124)
-    Y.n('sota',e+o,1.5,31,127); Y.n('sota',e+o+Q,1,31,120) if k<2 else 0; Y.n('viulu',e+o,l,79,112); Y.n('skalmeija',e+o,l,86,96)
-E=e+4*Q; Y.n('kello',E,12,43,118); Y.n('tiuut',E,1,86,96)
+    sota(e+o,38,127); sota(e+o+Q,38,120) if k<2 else 0; Y.n('viulu',e+o,l,79,112); Y.n('skalmeija',e+o,l,86,96)
+E=e+4*Q; Y.n('kello',E,12,43,118)
 for k in range(24): Y.n('nakkarat',E+.3+k*.11,.2,43,112-k*3)
 # ---- kuoro
 def fin(s): 
