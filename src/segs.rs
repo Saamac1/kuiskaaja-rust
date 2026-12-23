@@ -28,7 +28,7 @@ const DRAG_STEP_MAX_ST: f32 = 4.0;
 const BOUNCE_F0: f32 = 0.14;
 const BOUNCE_LEN: f32 = 0.15;
 
-/// Klusiilien k ja t laukeaminen.
+/// Klusiilien k, p ja t laukeaminen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Release {
     /// Puhe: terävä isku, k:n sointi seuraavan vokaalin mukaan ja henkäys ennen vokaalia.
@@ -37,7 +37,7 @@ pub enum Release {
     Soft,
 }
 
-/// k:n ja t:n terävä laukeaminen puheessa. Arvot on valittu kuuntelemalla. Kestot (ms) eivät
+/// k:n, p:n ja t:n terävä laukeaminen puheessa. Arvot on valittu kuuntelemalla. Kestot (ms) eivät
 /// nopeudu puhenopeuden mukana, koska isku ei nopeassakaan puheessa juuri lyhene.
 struct Sharp {
     /// purkauksen voima foneemitaulukon arvoon nähden, vaimeneminen (s) ja kesto
@@ -50,6 +50,8 @@ struct Sharp {
     vot_ms: f32,
 }
 const SHARP_K: Sharp = Sharp { amp: 2.8, tau: 0.007, burst_ms: 16.0, click: 0.6, vot_ms: 18.0 };
+/// p on huuliäänne: matala isku, jonka huulten avautuminen pehmentää.
+const SHARP_P: Sharp = Sharp { amp: 3.5, tau: 0.005, burst_ms: 11.0, click: 1.3, vot_ms: 13.0 };
 /// t on lyhyt: pitkä kohina kuulostaisi "ts":ltä.
 const SHARP_T: Sharp = Sharp { amp: 5.0, tau: 0.0025, burst_ms: 7.0, click: 0.7, vot_ms: 11.0 };
 /// Sulkeuman pidennys, henkäyksen voima sekä sanan lopun pidempi ja heikompi henkäys.
@@ -125,17 +127,20 @@ fn push_sigh(seg: &mut Vec<Seg>, base: Seg, ms: f32) {
     seg.push(Seg { code: SP, vowel: false, av: 0.0, asp: 0.0, len: samples(180.0, ms), ..ex });
 }
 
-/// k:n tai t:n purkaus ja sitä seuraava henkäys. `b` on purkaus foneemitaulukon arvoilla.
+/// k:n, p:n tai t:n purkaus ja sitä seuraava henkäys. `b` on purkaus foneemitaulukon arvoilla.
 fn push_sharp_release(seg: &mut Vec<Seg>, mut b: Seg, next: Option<&Tok>, fs: f32) {
-    let k = b.code == b'k';
-    let r = if k { SHARP_K } else { SHARP_T };
+    let r = match b.code {
+        b'k' => SHARP_K,
+        b'p' => SHARP_P,
+        _ => SHARP_T,
+    };
     let vowel = next.and_then(|x| ph::find(x.code)).filter(|x| x.has(ph::VOWEL));
     let last = next.is_none_or(|x| is_pause(x.code));
-    (b.ffc, b.fbw) = if k {
+    (b.ffc, b.fbw) = match b.code {
         // k:n tunnistaa siitä, että purkaus soi seuraavan vokaalin F2:n lähellä
-        ((1.12 * vowel.map_or(1700.0, |x| x.f2) + 300.0).clamp(1050.0, 3000.0), 900.0)
-    } else {
-        (4300.0, 4000.0)
+        b'k' => ((1.12 * vowel.map_or(1700.0, |x| x.f2) + 300.0).clamp(1050.0, 3000.0), 900.0),
+        b'p' => (900.0, 1600.0),
+        _ => (4300.0, 4000.0),
     };
     b.af *= r.amp;
     b.burst_tau = r.tau;
@@ -402,7 +407,7 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32, release: Releas
             let mut cl = s;
             cl.af = 0.0;
             cl.asp = 0.0;
-            let sharp = release == Release::Sharp && matches!(t[i].code, b'k' | b't');
+            let sharp = release == Release::Sharp && matches!(t[i].code, b'k' | b'p' | b't');
             cl.len = samples(p.dur * if t[i].long { 2.2 } else { 1.0 } * if release == Release::Sharp { SHARP_CLOSURE } else { 1.0 }, ms);
             seg.push(cl);
             // purkaus: lyhyt kohinapurske
@@ -501,14 +506,14 @@ mod tests {
 
     #[test]
     fn release_is_aspirated_before_vowel_and_at_word_end_only() {
-        let asp = |w| burst(w, Release::Sharp).1.is_some_and(|s| s.asp > 0.0 && matches!(s.code, b'k' | b't'));
-        assert!(asp("ta") && asp("at") && asp("ka"));
+        let asp = |w| burst(w, Release::Sharp).1.is_some_and(|s| s.asp > 0.0 && matches!(s.code, b'k' | b'p' | b't'));
+        assert!(asp("ta") && asp("at") && asp("ka") && asp("pa"));
         assert!(!asp("atsa") && !asp("aklo"));
     }
 
     #[test]
     fn soft_release_for_singing() {
-        for w in ["ka", "ta"] {
+        for w in ["ka", "pa", "ta"] {
             let (b, next) = burst(w, Release::Soft);
             assert_eq!((b.click, b.burst_tau), (0.0, 0.0));
             assert!(next.unwrap().vowel);

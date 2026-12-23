@@ -151,8 +151,8 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 | `src/song_tag.rs` | `[laulu]`-tagin jäsennys (`puhu`-komennon osa) |
 | `src/emotion.rs` | kokeellinen tunnetaulukko ja tagien jäsennys (`puhu`-komennon osa) |
 
-Synteesi perustuu C-versioon, mutta ei ole enää bitilleen sama: puheen k ja t laukeavat terävämmin
-(`SHARP_K` ja `SHARP_T` tiedostossa `src/segs.rs`). Isku alkaa täydellä voimalla, k soi seuraavan
+Synteesi perustuu C-versioon, mutta ei ole enää bitilleen sama: puheen k, p ja t laukeavat terävämmin
+(`SHARP_K`, `SHARP_P` ja `SHARP_T` tiedostossa `src/segs.rs`). Isku alkaa täydellä voimalla, k soi seuraavan
 vokaalin mukaan ja ennen vokaalia ja sanan lopussa kuuluu lyhyt henkäys. Laulussa purkaus on pehmeä
 kuten ennen. Muut Rust-version lisäykset: tasonormalisointi, prosodia ja tunteet,
 lausekohtainen intonaatio (C:ssä koko tekstillä oli yksi sävelkaari) ja huutomerkin korostus.
