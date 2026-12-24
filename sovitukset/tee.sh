@@ -7,7 +7,7 @@ R=$(cd "$(dirname "$0")/.." && pwd); O=$R/target/sovitukset
 export PYTHONPATH="$R/sovitukset" PYTHONDONTWRITEBYTECODE=1 CC="$R/sovitukset/cc.sh"
 soita() { (cd "$M" && python3 tools/render.py "$O/$1.mid" -o "$O/$2" --bank fantasy --reverb "$3" --room "$4" --level "$5"); }
 kuoro() { (unset CC; cd "$R" && cargo run -q --release --example luurankokuoro -- "$O/$1.txt" "$O/$1-soittimet.wav" "$O/$1.wav" "$2" $3); }
-for t in ${*:-gaudete o-fortuna dies-irae paholaisen-trilli verdi-dies-irae greensleeves vihreahiha vaeltajan-tie}; do
+for t in ${*:-gaudete o-fortuna dies-irae paholaisen-trilli verdi-dies-irae greensleeves vihreahiha vaeltajan-tie vuodenajat}; do
   T=$O/tyo/$t; mkdir -p "$T"; cd "$T"   # työkansio jää talteen
   case $t in
   gaudete) python3 "$R/sovitukset/gaudete/gaudete.py"; cp gaudete.mid "$O/"; soita gaudete gaudete-soittimet.wav .4 .85 .2
@@ -24,6 +24,7 @@ for t in ${*:-gaudete o-fortuna dies-irae paholaisen-trilli verdi-dies-irae gree
     soita $t $t-soittimet.wav .34 .88 .13; kuoro $t -8.5 tasaa;;
   vihreahiha) python3 "$R/sovitukset/$t/$t.py"; cp $t.mid "$O/"; cp kuoro.txt "$O/$t.txt"
     soita $t $t-soittimet.wav .32 .78 .2; kuoro $t -8.5;;
+  vuodenajat) (unset CC; "$R/sovitukset/vuodenajat/tee.sh" "$M");;
   *) python3 "$R/sovitukset/soittimet/$t.py"; cp "$t.mid" "$O/"; soita "$t" "$t.wav" .28 .7 .28;;
   esac
 done

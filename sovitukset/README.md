@@ -16,6 +16,7 @@ Kappaleita, joissa kuiskaaja laulaa ja [midisidious](https://github.com/Saamac1/
 | `verdi-dies-irae` | Verdi, Messa da Requiem (1874), Dies irae t. 1–91; nuotit haetaan rakennettaessa: [tuomas2/verdi-requiem](https://github.com/tuomas2/verdi-requiem) (CPDL:n editio); lopetus (paluu t. 11–19) oma |
 | `greensleeves` | perinteinen, 1500-luku; oma sovitus (vain soittimet) |
 | `vihreahiha` | Greensleeves laulettuna; suomennos ja keskiaikatyylinen sovitus omia |
+| `vuodenajat` | Vivaldi, op. 8 nro 1–4 (1725), kaikki 12 osaa; nuotit haetaan rakennettaessa Mutopiasta ([VivaldiA/O8](https://github.com/MutopiaProject/MutopiaProject/tree/master/ftp/VivaldiA/O8), J. Williams, CC BY-SA 4.0), joten myös äänitteet ovat CC BY-SA. Kuoro laulaa partituurin sonetit; laulurytmit, kuorosoinnutus, soitinnus ja lyömäsoittimet omia |
 | `vaeltajan-tie` | oma sävellys (vain soittimet) |
 
 `dies-irae/lue.py` lukee LilyPond-partituurin lauluäänet sanoineen. `sovitus.py` muuttaa latinan suomalaisittain
