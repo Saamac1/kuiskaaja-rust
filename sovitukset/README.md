@@ -17,6 +17,7 @@ Kappaleita, joissa kuiskaaja laulaa ja [midisidious](https://github.com/Saamac1/
 | `greensleeves` | perinteinen, 1500-luku; oma sovitus (vain soittimet) |
 | `vihreahiha` | Greensleeves laulettuna; suomennos ja keskiaikatyylinen sovitus omia |
 | `vuodenajat` | Vivaldi, op. 8 nro 1–4 (1725), kaikki 12 osaa; nuotit haetaan rakennettaessa Mutopiasta ([VivaldiA/O8](https://github.com/MutopiaProject/MutopiaProject/tree/master/ftp/VivaldiA/O8), J. Williams, CC BY-SA 4.0), joten myös äänitteet ovat CC BY-SA. Kuoro laulaa partituurin sonetit; laulurytmit, kuorosoinnutus, soitinnus ja lyömäsoittimet omia |
+| `totentanz` | Liszt, Totentanz S.126 (1865), koko teos; nuotit PhilTA:n [MuseScore-partituurista](https://musescore.com/user/2749876/scores/3169401), jonka joutuu lataamaan itse, siksi rakennetaan erikseen: `totentanz/tee.sh MIDISIDIOUS-KANSIO TOTENTANZ.mxl`. Lisäsana `chiptune` tekee rinnakkaisversion chiptune-pankille: 50 Hz:n ruututila, arpeggiosoinnut, oma rumpukomppi, ei kaikua, tempo 1,25-kertainen (muu nopeus: `chiptune 1.4`). Kuoron osuudet (Dies irae -sekvenssi), soitinnus ja loppunousun glissandot omia |
 | `vaeltajan-tie` | oma sävellys (vain soittimet) |
 
 `dies-irae/lue.py` lukee LilyPond-partituurin lauluäänet sanoineen. `sovitus.py` muuttaa latinan suomalaisittain

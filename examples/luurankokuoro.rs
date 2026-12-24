@@ -1,6 +1,7 @@
 //! Kuoro valmiin soitinraidan päälle (stereo-WAV, 44,1 kHz).
 //!
-//! cargo run --release --example luurankokuoro -- kuoro.txt soittimet.wav ulos.wav [laulun taso dB] [tasaa]
+//! cargo run --release --example luurankokuoro -- kuoro.txt soittimet.wav ulos.wav [laulun taso dB] [tasaa] [kuiva]
+//! `kuiva` jättää kuoron kaiun pois.
 //! `tasaa` tuo säkeen tavut samalle tasolle ja pehmentää s:t (luurangon lyhyt "la" on muuten jopa 14 dB kovempi kuin sen i).
 //!
 //! Kuorotiedoston rivit (kentät sarkaimin): V = laulaja (ääni, väylä, henkäys, nopeus, dB, pan, sentit, ms),
@@ -62,7 +63,8 @@ fn deess(x: &mut [f32], db: f32) {
 }
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let tasaa = a.get(4).is_some_and(|s| s == "tasaa");
+    let tasaa = a.iter().skip(4).any(|s| s == "tasaa");
+    let wet = if a.iter().skip(4).any(|s| s == "kuiva") { 0. } else { 1.4 };
     let db: f32 = a.get(3).map_or(0., |s| s.parse().unwrap());
     let raw = std::fs::read(&a[1]).unwrap();
     let d = raw.windows(4).position(|w| w == b"data").unwrap() + 8;
@@ -100,7 +102,7 @@ fn main() {
     let mut stem = vec![];
     for (m, x) in mix.iter_mut().zip(&dry) {
         let e = (x[0] + x[1]) * 0.012;
-        let (a, b) = (g * (x[0] + vl.run(e) * 1.4), g * (x[1] + vr.run(e) * 1.4));
+        let (a, b) = (g * (x[0] + vl.run(e) * wet), g * (x[1] + vr.run(e) * wet));
         stem.push([a, b]); m[0] += a; m[1] += b;
     }
     let pk = mix.iter().flatten().fold(0f32, |a, x| a.max(x.abs()));
