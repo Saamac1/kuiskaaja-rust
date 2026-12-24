@@ -159,6 +159,7 @@ Omia ääniä: kopioi esiasetus (`Voice` on `Copy`) ja muuta kenttiä.
 Synteesi perustuu C-versioon, mutta ei ole enää bitilleen sama: puheen k, p ja t laukeavat terävämmin
 (`SHARP_K`, `SHARP_P` ja `SHARP_T` tiedostossa `src/segs.rs`). Isku alkaa täydellä voimalla, k soi seuraavan
 vokaalin mukaan ja ennen vokaalia ja sanan lopussa kuuluu lyhyt henkäys. Laulussa purkaus on pehmeä
-kuten ennen. Muut Rust-version lisäykset: tasonormalisointi, prosodia ja tunteet,
+kuten ennen. Kuiskauksessa t ja p aukeavat henkäyksenä ilman iskua, sanan lopun t sulaa edeltävän vokaalin
+väriseen henkäykseen ja l:llä on oma sointi ja nopea siirtymä vokaalista (`WHISPER_*` tiedostossa `src/segs.rs`). Muut Rust-version lisäykset: tasonormalisointi, prosodia ja tunteet,
 lausekohtainen intonaatio (C:ssä koko tekstillä oli yksi sävelkaari) ja huutomerkin korostus.
 Yhteensopivuutta C:n kanssa ei vaadita.

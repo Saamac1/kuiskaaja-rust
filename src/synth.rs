@@ -167,6 +167,10 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
     let kp = smooth_k(0.040, fs); // F0 ~40 ms
     let kp_sing = smooth_k(SING_GLIDE_TAU, fs);
     let mut sfb = Bpf::default(); // laulajan formantti
+    let mut lat = Bpf::default(); // l:n vaimentuma
+    lat.set(2050.0 * v.fscale, 800.0, fs);
+    let klat = smooth_k(0.006, fs);
+    let mut slat = 0.0f32;
     sfb.set(SINGER_FORMANT_HZ * v.fscale, SINGER_FORMANT_BW, fs);
     let kpr = smooth_k(PROSODY_TAU, fs);
     let mut sp = Smooth::new(&first.pro);
@@ -192,11 +196,21 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let singing = note > 0.0;
         let sent = &sents[s.map_or(sents.len() - 1, |s| s.sentence)];
         let (mut t_av, mut t_asp, mut t_af, mut t_f0m) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut soft = 1.0f32;
         if let Some(s) = s {
             (t_av, t_asp, t_af, t_f0m) = (s.av, s.asp, s.af, s.f0mul);
+            if s.attack > 0.0 {
+                // pehmeä alku: purkaus nousee kosinina, ei hyppää hiljaisuudesta
+                soft = 0.5 - 0.5 * (PI * (spos as f32 / fs / s.attack).min(1.0)).cos();
+                t_asp *= soft; // myös henkäys: sen hyppy kuuluu napsahduksena
+            }
+            if s.asp_tau > 0.0 {
+                t_asp *= (-(spos as f32) / fs / s.asp_tau).exp();
+            }
             if s.burst && s.burst_tau > 0.0 {
                 // terävä laukeaminen: täysi voima heti, sitten nopea vaimeneminen
                 t_af *= (-(spos as f32) / fs / s.burst_tau).exp();
+                t_af *= soft;
                 saf = t_af;
                 if spos == 0 {
                     // iskun voima ei riipu näytetaajuudesta
@@ -223,6 +237,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
             sbw1 += ka * ((if s.nasal { 2.0 } else { 1.0 }) - sbw1);
             sp.toward(&s.pro, kpr);
             sst += kpr * (s.st_off - sst);
+            slat += klat * (s.lateral - slat);
         }
         let tension = (sp.tension * if sp.tension >= 0.0 { v.tension_up } else { v.tension_down }).clamp(-1.5, 1.5);
         if v.whisper {
@@ -297,7 +312,7 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
                 }
                 fsc *= (st * WHISPER_PITCH_FORMANT / 12.0).exp2();
             }
-            let bw = v.bwmul * (1.0 - 0.15 * tension);
+            let bw = v.bwmul * (1.0 - 0.15 * tension) * (1.0 - 0.45 * slat);
             // hymy: huulten levitys nostaa formantteja (eniten F2)
             let sm = sp.smile;
             let mut f1 = sf1 * fsc * (1.0 + 0.03 * sm) + wf1;
@@ -366,7 +381,11 @@ pub fn synthesize(seg: &[Seg], v: &Voice, fs: f32) -> Output {
         let src = sav * shim * (tiltst + br * bnz * open) + sasp * ASP_GAIN * anz;
 
         let mut y = r4.run(r3.run(r2.run(r1.run(src + std::mem::take(&mut click)))));
-        let pe = pre * (1.0 + 0.8 * tension).max(0.0);
+        let nl = lat.run(y);
+        if slat > 0.001 {
+            y -= 0.75 * slat * nl;
+        }
+        let pe = pre * (1.0 + 0.8 * tension).max(0.0) * (1.0 - 0.6 * slat);
         let e = y + pe * (y - pre_y1); // kirkastus
         pre_y1 = y;
         y = e;
