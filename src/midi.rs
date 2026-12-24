@@ -31,6 +31,9 @@ pub struct SungNote {
 pub struct Singer {
     /// Raidan nimi (voi olla tyhjä).
     pub name: String,
+    /// Raita (0 = tiedoston ensimmäinen) ja kanava (0..15), joilta sävelet ovat: säestäjä voi vaientaa ne.
+    pub track: usize,
+    pub channel: u8,
     pub notes: Vec<SungNote>,
     /// Ääni, jos tiedosto antaa sen.
     pub voice: Option<Voice>,
@@ -114,6 +117,8 @@ impl MidiSong {
             }
             let mut s = Singer {
                 name,
+                track: part.track,
+                channel: part.channel,
                 notes: set_text(&notes, &syl, near, &smf),
                 voice: None,
                 formant: 1.0,
@@ -166,46 +171,58 @@ impl Singer {
     /// Jos `sample_rate` ei ole tuetulla välillä.
     pub fn render(&self, voice: &Voice, prosody: Prosody, sample_rate: u32) -> Vec<f32> {
         check_rate(sample_rate);
-        let fs = sample_rate as f32;
+        let mut out: Vec<f32> = Vec::new();
+        for k in 0..self.phrase_starts().len() {
+            let (at, x) = self.render_phrase(k, voice, prosody, sample_rate);
+            add_at(&mut out, at, &x);
+        }
+        out
+    }
+
+    /// Säkeiden alkuhetket sekunteina (ensimmäiset konsonantit mukaan lukien), nousevassa
+    /// järjestyksessä. Ks. [`Singer::render_phrase`].
+    pub fn phrase_starts(&self) -> Vec<f32> {
+        self.phrases().iter().map(|q| self.phrase_start(q)).collect()
+    }
+
+    fn phrase_start(&self, q: &[SungNote]) -> f32 {
+        q[0].start + self.delay_ms / 1000.0 - crate::song::SONG_LEAD_IN_S
+    }
+
+    /// Renderöi säkeen `k` ja kertoo, mistä näytteestä se alkaa (voi olla negatiivinen). Pitkän
+    /// laulun voi näin laulaa sitä mukaa kuin sitä soitetaan: säkeet summataan paikoilleen.
+    ///
+    /// # Panics
+    /// Jos säettä ei ole tai `sample_rate` ei ole tuetulla välillä.
+    pub fn render_phrase(&self, k: usize, voice: &Voice, prosody: Prosody, sample_rate: u32) -> (i64, Vec<f32>) {
         let mut v = *voice;
         v.fscale *= self.formant;
         v.breath = (v.breath * self.breath).clamp(0.0, 1.0);
         v.speed *= self.speed;
         let phrases = self.phrases();
-        let mut out: Vec<f32> = Vec::new();
-        for (k, q) in phrases.iter().enumerate() {
-            let last = &q[q.len() - 1];
-            let next = phrases.get(k + 1).map_or(f32::INFINITY, |n| n[0].start);
-            // hännän verran lyhyempi, jos laulaja jatkaa heti: muuten hän laulaisi itsensä päälle
-            let over = (last.start + last.dur + TAIL_S - next).clamp(0.0, TAIL_S);
-            let notes: Vec<Note> = q
-                .iter()
-                .enumerate()
-                .map(|(i, n)| {
-                    let end = q.get(i + 1).map_or(last.start + last.dur - over, |m| m.start);
-                    Note {
-                        text: &n.text,
-                        pitch: Some(n.pitch + self.detune_cents / 100.0),
-                        beats: (end - n.start).max(0.05),
-                        prosody,
-                    }
-                })
-                .collect();
-            let x = render_song(&notes, 60.0, &v, sample_rate);
-            let vel = q.iter().map(|n| n.velocity as f32).sum::<f32>() / q.len() as f32;
-            let gain = 10f32.powf(self.gain_db / 20.0) * vel / NOMINAL_VELOCITY;
-            let at = ((q[0].start + self.delay_ms / 1000.0 - crate::song::SONG_LEAD_IN_S) * fs) as i64;
-            let end = (at + x.len() as i64).max(0) as usize;
-            if end > out.len() {
-                out.resize(end, 0.0);
-            }
-            for (i, y) in x.iter().enumerate() {
-                if let Ok(j) = usize::try_from(at + i as i64) {
-                    out[j] += y * gain;
+        let q = phrases[k];
+        let last = &q[q.len() - 1];
+        let next = phrases.get(k + 1).map_or(f32::INFINITY, |n| n[0].start);
+        // hännän verran lyhyempi, jos laulaja jatkaa heti: muuten hän laulaisi itsensä päälle
+        let over = (last.start + last.dur + TAIL_S - next).clamp(0.0, TAIL_S);
+        let notes: Vec<Note> = q
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let end = q.get(i + 1).map_or(last.start + last.dur - over, |m| m.start);
+                Note {
+                    text: &n.text,
+                    pitch: Some(n.pitch + self.detune_cents / 100.0),
+                    beats: (end - n.start).max(0.05),
+                    prosody,
                 }
-            }
-        }
-        out
+            })
+            .collect();
+        let mut x = render_song(&notes, 60.0, &v, sample_rate);
+        let vel = q.iter().map(|n| n.velocity as f32).sum::<f32>() / q.len() as f32;
+        let gain = 10f32.powf(self.gain_db / 20.0) * vel / NOMINAL_VELOCITY;
+        x.iter_mut().for_each(|y| *y *= gain);
+        ((self.phrase_start(q) * sample_rate as f32) as i64, x)
     }
 
     fn phrases(&self) -> Vec<&[SungNote]> {
@@ -245,6 +262,19 @@ impl Singer {
             }
         }
         Ok(())
+    }
+}
+
+/// Summaa näytteet `x` kohtaan `at`; ennen alkua olevat jäävät pois.
+fn add_at(out: &mut Vec<f32>, at: i64, x: &[f32]) {
+    let end = (at + x.len() as i64).max(0) as usize;
+    if end > out.len() {
+        out.resize(end, 0.0);
+    }
+    for (i, y) in x.iter().enumerate() {
+        if let Ok(j) = usize::try_from(at + i as i64) {
+            out[j] += y;
+        }
     }
 }
 
@@ -661,6 +691,7 @@ mod tests {
         let m = MidiSong::parse(&file(&[words, bass, track(&melody(0x7F, &[None; 4]))])).unwrap();
         assert_eq!(texts(&m), [" yö", " on", " pit", "kä"]);
         assert_eq!(m.singers[0].notes[3].pitch, 63.0);
+        assert_eq!((m.singers[0].track, m.singers[0].channel), (2, 0));
         assert!(m.warnings.is_empty(), "{:?}", m.warnings);
     }
 

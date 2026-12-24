@@ -73,6 +73,7 @@ nuotit osuvat tavujen kohdalle. Soittimia `puhu` ei soita.
 
 Kirjastossa: `MidiSong::parse(&data)` ja `render`, tai laulajat erikseen `Singer::render`-kutsulla
 (näyte 0 on tiedoston alku, joten säestyksen voi laskea päälle).
+`phrase_starts` ja `render_phrase` laulavat säe kerrallaan, joten laulun voi laskea soiton aikana.
 
 Tunnetaulukko (`src/emotion.rs`) on kokeellinen ja kuuluu `puhu`-komentoon, ei kirjastoon:
 kirjasto ei tiedä tunteista mitään. Varsinainen tunnekirjasto tulee ylemmälle tasolle
