@@ -59,6 +59,36 @@ const SHARP_CLOSURE: f32 = 1.25;
 const SHARP_ASP: f32 = 0.3;
 const SHARP_FINAL_LEN: f32 = 2.2;
 const SHARP_FINAL_AMP: f32 = 0.6;
+/// Kuiskatun sanan lopun t. Vokaalitkin ovat kuiskatessa kohinaa, joten tavallinen isku hukkuu.
+/// Vokaali kääntyy kohti t:tä (kesto ms, voima), kieli sulkee (kesto ms, vuoto), ja purkaus nousee
+/// pehmeästi ja sulaa edeltävän vokaalin väriseen, vaimenevaan henkäykseen. Arvot on valittu korvalla:
+/// terävä alku napsahtaa, pitkä s-mäinen kohina kuulostaa "tsup":lta ja yli 100 ms:n sulkeuma irrottaa t:n sanasta.
+/// Kuiskattu t ja p muualla kuin t sanan lopussa: ei iskua formantteihin, purkaus nousee pehmeästi ja
+/// henkäys alkaa jo sen aikana. Hyppy hiljaisuudesta kuuluu napsahduksena.
+struct SoftStop {
+    amp: f32,
+    tau: f32,
+    /// nousuaika (s)
+    attack: f32,
+    breath: f32,
+}
+const WHISPER_T: SoftStop = SoftStop { amp: 2.4, tau: 0.007, attack: 0.014, breath: 0.58 };
+const WHISPER_P: SoftStop = SoftStop { amp: 2.2, tau: 0.007, attack: 0.012, breath: 0.45 };
+const WHISPER_SOFT_MS: f32 = 14.0;
+/// Ilma vuotaa vähän sulkeuman läpi, joten purkaus ei ala täydestä hiljaisuudesta.
+const WHISPER_LEAK: f32 = 0.02;
+const WHISPER_T_FINAL_ATTACK: f32 = 0.026;
+const WHISPER_T_GLIDE: (f32, f32) = (28.0, 0.4);
+const WHISPER_T_CLOSURE: (f32, f32) = (38.0, 0.03);
+const WHISPER_T_BURST: (f32, f32) = (2.2, 0.009); // voima, aikavakio (s)
+const WHISPER_T_BREATH: (f32, f32) = (0.88, 0.022); // voima, aikavakio (s)
+
+/// Kuiskattu l: formantit, voimakkuus vokaaliin nähden, sivuaukon sointi (ks. `Seg::lateral`) ja siirtymän
+/// aikavakio vokaalista (s). Tasainen kohina ja hidas liuku kuulostivat lespaukselta (th). Valittu korvalla.
+const WHISPER_L_F: (f32, f32, f32) = (380.0, 1350.0, 2800.0);
+const WHISPER_L_AMP: f32 = 0.74;
+const WHISPER_L_LATERAL: f32 = 0.6;
+const WHISPER_L_TAU: f32 = 0.011;
 
 /// Toistettava näennäissatunnaisluku 0..1 (sama teksti kuulostaa joka kerta samalta).
 fn hash01(x: u32) -> f32 {
@@ -128,7 +158,7 @@ fn push_sigh(seg: &mut Vec<Seg>, base: Seg, ms: f32) {
 }
 
 /// k:n, p:n tai t:n purkaus ja sitä seuraava henkäys. `b` on purkaus foneemitaulukon arvoilla.
-fn push_sharp_release(seg: &mut Vec<Seg>, mut b: Seg, next: Option<&Tok>, fs: f32) {
+fn push_sharp_release(seg: &mut Vec<Seg>, mut b: Seg, next: Option<&Tok>, whisper: bool, fs: f32) {
     let r = match b.code {
         b'k' => SHARP_K,
         b'p' => SHARP_P,
@@ -136,6 +166,21 @@ fn push_sharp_release(seg: &mut Vec<Seg>, mut b: Seg, next: Option<&Tok>, fs: f3
     };
     let vowel = next.and_then(|x| ph::find(x.code)).filter(|x| x.has(ph::VOWEL));
     let last = next.is_none_or(|x| is_pause(x.code));
+    if whisper && last && b.code == b't' {
+        // purkaus ja henkäys ovat yksi ele: lyhyt kohina hammasvallista sulaa henkäykseen, joka soi
+        // edeltävän vokaalin värisenä ja vaimenee tasaisesti (ei koputusta, ei s:ää, ei katkeavaa loppua)
+        let pv = seg.iter().rev().find(|s| s.vowel).map_or((500.0, 1500.0, 2500.0), |v| (v.f1, v.f2, v.f3));
+        (b.burst, b.burst_tau, b.ffc, b.fbw) = (true, WHISPER_T_BURST.1, 3900.0, 3600.0);
+        b.click = 0.0;
+        b.af *= WHISPER_T_BURST.0;
+        b.asp = WHISPER_T_BREATH.0;
+        b.attack = WHISPER_T_FINAL_ATTACK;
+        b.asp_tau = WHISPER_T_BREATH.1;
+        (b.f1, b.f2, b.f3) = (0.35 * 300.0 + 0.65 * pv.0, 0.5 * (1750.0 + pv.1), 0.5 * (2650.0 + pv.2));
+        b.len = samples(WHISPER_T_BREATH.1 * 5000.0, fs / 1000.0);
+        seg.push(b);
+        return;
+    }
     (b.ffc, b.fbw) = match b.code {
         // k:n tunnistaa siitä, että purkaus soi seuraavan vokaalin F2:n lähellä
         b'k' => ((1.12 * vowel.map_or(1700.0, |x| x.f2) + 300.0).clamp(1050.0, 3000.0), 900.0),
@@ -146,13 +191,24 @@ fn push_sharp_release(seg: &mut Vec<Seg>, mut b: Seg, next: Option<&Tok>, fs: f3
     b.burst_tau = r.tau;
     b.click = r.click;
     b.len = samples(r.burst_ms, fs / 1000.0);
+    let soft = match b.code {
+        b't' if whisper => Some(WHISPER_T),
+        b'p' if whisper => Some(WHISPER_P),
+        _ => None,
+    };
+    if let Some(q) = &soft {
+        b.click = 0.0;
+        b.af = b.af / r.amp * q.amp;
+        (b.burst_tau, b.attack, b.asp) = (q.tau, q.attack, q.breath);
+        b.len = samples(WHISPER_SOFT_MS, fs / 1000.0);
+    }
     seg.push(b);
     if vowel.is_none() && !last {
         return; // konsonantin edellä ei henkäystä
     }
-    let mut h = Seg { burst: false, burst_tau: 0.0, click: 0.0, af: 0.0, ..b };
+    let mut h = Seg { burst: false, burst_tau: 0.0, attack: 0.0, click: 0.0, af: 0.0, ..b };
     let (amp, len) = if last { (SHARP_FINAL_AMP, SHARP_FINAL_LEN) } else { (1.0, 1.0) };
-    h.asp = SHARP_ASP * amp;
+    h.asp = soft.as_ref().map_or(SHARP_ASP, |q| q.breath) * amp;
     h.len = samples(r.vot_ms * len, fs / 1000.0);
     match vowel {
         Some(x) => (h.f1, h.f2, h.f3) = (0.5 * (h.f1 + x.f1), 0.5 * (h.f2 + x.f2), 0.5 * (h.f3 + x.f3)),
@@ -201,6 +257,12 @@ pub struct Seg {
     pub pro: Prosody,
     /// terävän purkauksen vaimeneminen (s), 0 = pehmeä purkaus
     pub burst_tau: f32,
+    /// purkauksen henkäyksen vaimeneminen (s), 0 = tasainen
+    pub asp_tau: f32,
+    /// purkauksen nousuaika (s), 0 = heti
+    pub attack: f32,
+    /// kuiskatun l:n sivuaukon sointi 0..1: kapeat formantit, vaimentuma 2 kHz:n seudulla, tumma
+    pub lateral: f32,
     /// laukeamishetken isku formantteihin
     pub click: f32,
     /// klusiilin purkaus (vaimenee nopeasti, ks. synth)
@@ -315,6 +377,11 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32, release: Releas
             span: t[i].span,
             ..Default::default()
         };
+        if v.whisper && s.code == b'l' {
+            (s.f1, s.f2, s.f3) = WHISPER_L_F;
+            s.av *= WHISPER_L_AMP;
+            s.lateral = WHISPER_L_LATERAL;
+        }
         if pro.drag > 0.0 {
             // jokainen sana alkaa edellistä matalammalta
             s.st_off = -(DRAG_STEP_ST * pro.drag * info[i].word as f32).min(DRAG_STEP_MAX_ST);
@@ -409,12 +476,24 @@ pub fn build(t: &[Tok], prosody: &[Prosody], v: &Voice, fs: f32, release: Releas
             cl.asp = 0.0;
             let sharp = release == Release::Sharp && matches!(t[i].code, b'k' | b'p' | b't');
             cl.len = samples(p.dur * if t[i].long { 2.2 } else { 1.0 } * if release == Release::Sharp { SHARP_CLOSURE } else { 1.0 }, ms);
+            if sharp && v.whisper && t[i].code == b't' && t.get(i + 1).is_none_or(|x| is_pause(x.code)) {
+                // t kuuluu ennen kaikkea vokaalin lopusta: kieli nousee hammasvalliin (F1 laskee, F2 -> t)
+                let mut tr = cl;
+                tr.asp = WHISPER_T_GLIDE.1;
+                tr.len = samples(WHISPER_T_GLIDE.0, fs / 1000.0);
+                seg.push(tr);
+                cl.asp = WHISPER_T_CLOSURE.1;
+                cl.len = samples(WHISPER_T_CLOSURE.0, fs / 1000.0);
+            }
+            if sharp && v.whisper && matches!(t[i].code, b't' | b'p') && cl.asp == 0.0 {
+                cl.asp = WHISPER_LEAK;
+            }
             seg.push(cl);
             // purkaus: lyhyt kohinapurske
             let mut b = s;
             b.burst = true;
             if sharp {
-                push_sharp_release(&mut seg, b, t.get(i + 1), fs);
+                push_sharp_release(&mut seg, b, t.get(i + 1), v.whisper, fs);
                 continue;
             }
             if matches!(t[i].code, b'k' | b'g') {
@@ -452,6 +531,9 @@ fn coarticulate(seg: &mut [Seg], nat: f32) {
             if seg[i].vowel && seg[i - 1].vowel && seg[i - 1].code != code {
                 tb = 0.032; // diftongi liukuu
             }
+        }
+        if seg[i].lateral > 0.0 && i > 0 && seg[i - 1].vowel {
+            tb = WHISPER_L_TAU; // vokaali -> l: kieli osuu hammasvalliin nopeasti, pitkä liuku lespaa
         }
         seg[i].tau = (1.0 - nat) * 0.014 + nat * tb;
         if is_pause(code) || nat <= 0.0 {
@@ -509,6 +591,31 @@ mod tests {
         let asp = |w| burst(w, Release::Sharp).1.is_some_and(|s| s.asp > 0.0 && matches!(s.code, b'k' | b'p' | b't'));
         assert!(asp("ta") && asp("at") && asp("ka") && asp("pa"));
         assert!(!asp("atsa") && !asp("aklo"));
+    }
+
+    #[test]
+    fn whispered_final_t_melts_into_breath() {
+        let w = |v: &str, text: &str| {
+            let mut raw = text::Raw::default();
+            raw.append(text, 0);
+            build(&text::to_toks(&raw), &[Prosody::NEUTRAL], &Voice::by_name(v).unwrap(), 16000.0, Release::Sharp)
+        };
+        let soft = |s: Vec<Seg>| s.iter().any(|s| s.asp_tau > 0.0);
+        assert!(soft(w("kuiskaus", "harmaat")) && soft(w("kuiskaus", "varjot harmaa")));
+        let hard = |s: Vec<Seg>| s.iter().any(|s| s.burst && (s.click > 0.0 || s.attack == 0.0));
+        assert!(!hard(w("kuiskaus", "tuuli puu varpaat")) && hard(w("mies", "tuuli puu")));
+        assert!(!soft(w("kuiskaus", "tuuli")) && !soft(w("mies", "harmaat")));
+    }
+
+    #[test]
+    fn whispered_l_has_a_lateral_colour() {
+        let lateral = |v: &str| {
+            let mut raw = text::Raw::default();
+            raw.append("ala", 0);
+            let s = build(&text::to_toks(&raw), &[Prosody::NEUTRAL], &Voice::by_name(v).unwrap(), 16000.0, Release::Sharp);
+            s.iter().any(|s| s.lateral > 0.0)
+        };
+        assert!(lateral("kuiskaus") && !lateral("mies"));
     }
 
     #[test]
