@@ -67,9 +67,13 @@ nuotit osuvat tavujen kohdalle. Soittimia `puhu` ei soita.
 - **Merkistö:** UTF-8 tai Latin-1. Sanat luetaan suomen ääntämyksellä.
 - **Iskuvoima** säätää säkeen voimakkuutta (96 = perustaso). Taivutusta ja ohjaimia ei lueta.
 - **Laulajan asetukset** voi kirjoittaa raidan tekstitapahtumaan, josta muut ohjelmat eivät välitä:
-  `kuiskaaja: voice=luuranko formant=1.3 breath=0.6 speed=1.6 gain=-2 detune=7 delay=11`.
+  `kuiskaaja: voice=luuranko formant=1.3 breath=0.6 speed=1.6 gain=-2 detune=7 delay=11 pan=-0.4 tension=0.3 even=1`.
   `formant`, `breath` ja `speed` ovat kertoimia (`speed` oletuksena 1.3), `gain` desibelejä, `detune` senttejä ja
-  `delay` millisekunteja. Suomeksi `ääni`, `väylä`, `henkäys`, `nopeus`, `taso`, `vire` ja `viive`.
+  `delay` millisekunteja. `pan` (-1..1) on stereomiksaajaa varten, sillä `puhu` tekee monon. `tension` lisää kireyttä.
+  `even=1` tuo säkeen tavut samalle tasolle ja pehmentää s:t; kuorossa (monta laulajaa) se on oletus, ja `even=0`
+  poistaa sen. Suomeksi `ääni`, `väylä`, `henkäys`, `nopeus`, `taso`, `vire`, `viive`, `paikka`, `kireys` ja `tasaa`.
+- **Kuoro soi puhtaimmin**, kun vain stemman ensimmäinen laulaja ääntää konsonantit, muut laulavat pelkät vokaalit ja
+  tulevat 30–60 ms perässä (`delay`). Yhtäaikaiset s:t ja t:t kuulostavat muuten napsahduksilta.
 
 Kirjastossa: `MidiSong::parse(&data)` ja `render`, tai laulajat erikseen `Singer::render`-kutsulla
 (näyte 0 on tiedoston alku, joten säestyksen voi laskea päälle).

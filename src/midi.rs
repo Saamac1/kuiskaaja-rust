@@ -8,7 +8,9 @@
 //! Sanarajat tunnistetaan tavuviivoista (`Di-`, `es`) tai välilyönneistä (`" di"`, `"es"` tai
 //! `"di"`, `"es "`), ja `/` ja `\` aloittavat uuden rivin. Nuotti ilman tavua jatkaa edellisen
 //! tavun vokaalia. Laulajan asetukset voi antaa raidan tekstitapahtumassa:
-//! `kuiskaaja: voice=luuranko formant=1.3 breath=0.6 speed=1.6 gain=-2 detune=7 delay=11`.
+//! `kuiskaaja: voice=luuranko formant=1.3 breath=0.6 speed=1.6 gain=-2 detune=7 delay=11 pan=-0.4 tension=0.3 even=1`.
+//! `even` tuo säkeen tavut samalle tasolle ja pehmentää s:t; kuorossa se on oletuksena päällä,
+//! koska yhtä aikaa osuvat tavut ja s:t erottuisivat muuten iskuina.
 
 use crate::phonemes::is_vowel;
 use crate::{check_rate, loudness, render_song, Note, Prosody, Voice, TARGET_LUFS};
@@ -44,6 +46,12 @@ pub struct Singer {
     pub gain_db: f32,
     pub detune_cents: f32,
     pub delay_ms: f32,
+    /// Paikka: -1 vasen … 1 oikea. [`Singer::render`] on mono, joten miksaaja käyttää tätä.
+    pub pan: f32,
+    /// Lisätään prosodian kireyteen.
+    pub tension: f32,
+    /// Tasataanko säkeen tavut ja s:t.
+    pub even: bool,
 }
 
 /// Tiedoston laulajat ja huomautukset kohdista, joita ei voitu laulaa sellaisenaan.
@@ -72,7 +80,8 @@ impl MidiSong {
         let mut warnings = Vec::new();
         let kind = if smf.tracks.iter().any(|t| t.texts.iter().any(|x| x.1 == LYRIC)) { LYRIC } else { TEXT };
         let near = (smf.per_quarter / 8).max(1);
-        let mut singers = Vec::new();
+        let mut singers: Vec<Singer> = Vec::new();
+        let mut even: Vec<Option<bool>> = Vec::new();
         let mut taken = Vec::new();
         for (k, t) in smf.tracks.iter().enumerate() {
             let raw: Vec<(u64, &str)> = t
@@ -127,12 +136,21 @@ impl MidiSong {
                 gain_db: 0.0,
                 detune_cents: 0.0,
                 delay_ms: 0.0,
+                pan: 0.0,
+                tension: 0.0,
+                even: false,
             };
+            let mut chosen = None;
             let own_texts = t.texts.iter().chain(if own { &[][..] } else { &smf.tracks[part.track].texts[..] });
             for line in own_texts.filter_map(|x| setting(&x.2)) {
-                s.configure(line).map_err(|e| format!("{label}: {e}"))?;
+                chosen = s.configure(line).map_err(|e| format!("{label}: {e}"))?.or(chosen);
             }
             singers.push(s);
+            even.push(chosen);
+        }
+        let choir = singers.len() > 1;
+        for (s, e) in singers.iter_mut().zip(even) {
+            s.even = e.unwrap_or(choir);
         }
         if singers.is_empty() {
             return Err("tiedostossa ei ole laulettavia sanoja (lyric-tapahtumia tai .kar-tekstiä)".into());
@@ -199,6 +217,7 @@ impl Singer {
         v.fscale *= self.formant;
         v.breath = (v.breath * self.breath).clamp(0.0, 1.0);
         v.speed *= self.speed;
+        let prosody = Prosody { tension: prosody.tension + self.tension, ..prosody };
         let phrases = self.phrases();
         let q = phrases[k];
         let last = &q[q.len() - 1];
@@ -219,6 +238,12 @@ impl Singer {
             })
             .collect();
         let mut x = render_song(&notes, 60.0, &v, sample_rate);
+        if self.even {
+            crate::even::level(&mut x, sample_rate);
+            if !v.whisper {
+                crate::even::soften_s(&mut x, sample_rate);
+            }
+        }
         let vel = q.iter().map(|n| n.velocity as f32).sum::<f32>() / q.len() as f32;
         let gain = 10f32.powf(self.gain_db / 20.0) * vel / NOMINAL_VELOCITY;
         x.iter_mut().for_each(|y| *y *= gain);
@@ -242,8 +267,9 @@ impl Singer {
         out
     }
 
-    /// Asetusrivi `avain=arvo …` (suomeksi tai englanniksi).
-    fn configure(&mut self, line: &str) -> Result<(), String> {
+    /// Asetusrivi `avain=arvo …` (suomeksi tai englanniksi). Palauttaa tasauksen, jos rivi antaa sen.
+    fn configure(&mut self, line: &str) -> Result<Option<bool>, String> {
+        let mut even = None;
         for item in line.split_whitespace() {
             let (k, val) = item.split_once('=').ok_or_else(|| format!("asetuksen pitää olla avain=arvo, oli '{item}'"))?;
             if matches!(k, "voice" | "ääni") {
@@ -258,10 +284,13 @@ impl Singer {
                 "gain" | "taso" => self.gain_db = x.clamp(-60.0, 24.0),
                 "detune" | "vire" => self.detune_cents = x.clamp(-1200.0, 1200.0),
                 "delay" | "viive" => self.delay_ms = x.clamp(0.0, 1000.0),
+                "pan" | "paikka" => self.pan = x.clamp(-1.0, 1.0),
+                "tension" | "kireys" => self.tension = x.clamp(-1.0, 1.0),
+                "even" | "tasaa" => even = Some(x != 0.0),
                 _ => return Err(format!("tuntematon asetus '{k}'")),
             }
         }
-        Ok(())
+        Ok(even)
     }
 }
 
@@ -707,6 +736,22 @@ mod tests {
         assert_eq!((s.voice.unwrap().name, s.formant, s.gain_db, s.detune_cents, s.delay_ms), ("luuranko", 1.3, -2.0, 7.0, 11.0));
         let bad = track(&[(0, meta(1, b"kuiskaaja: voice=kissa")), (0, meta(5, b"tu")), (0, vec![0x90, 60, 90]), (99, vec![0x80, 60, 0])]);
         assert!(MidiSong::parse(&file(&[bad])).unwrap_err().contains("kissa"));
+    }
+
+    #[test]
+    fn a_choir_is_evened_unless_told_not_to() {
+        let voice = |set: &[u8]| {
+            let mut ev = vec![(0, meta(1, set))];
+            ev.extend(melody(5, &[Some("tu"), Some("tu")]));
+            track(&ev)
+        };
+        let even = |f: &[Vec<u8>]| -> Vec<bool> { MidiSong::parse(&file(f)).unwrap().singers.iter().map(|s| s.even).collect() };
+        let (plain, off, on) = (voice(b"kuiskaaja: pan=-0.5 tension=0.3"), voice(b"kuiskaaja: even=0"), voice(b"kuiskaaja: tasaa=1"));
+        assert_eq!(even(&[plain.clone()]), [false]);
+        assert_eq!(even(&[on]), [true]);
+        assert_eq!(even(&[plain.clone(), off]), [true, false]);
+        let s = &MidiSong::parse(&file(&[plain])).unwrap().singers[0];
+        assert_eq!((s.pan, s.tension), (-0.5, 0.3));
     }
 
     #[test]
