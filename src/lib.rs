@@ -26,6 +26,7 @@
 //! );
 //! ```
 
+mod even;
 mod dsp;
 mod loudness;
 mod midi;
